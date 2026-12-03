@@ -28,8 +28,6 @@
     <button type="button" class="btn sm" id="start">새 시험</button>
   </div>
 
-  <div class="conf" id="settings"></div>
-
   <!-- 부하를 기다리는 동안: 준비 상태만 보인다 -->
   <section class="idle" id="idle">
     <h2>부하를 기다리는 중</h2>
@@ -37,31 +35,29 @@
     <dl id="checks"></dl>
   </section>
 
-  <!-- 시험 중 · 시험 후 -->
-  <div class="stack" id="running" hidden style="gap: 12px">
-    <div class="kvs" id="kpis"></div>
-    <div class="cols">
-      <section class="panel dark wide">
-        <header><h2 id="scatter-title">요청 하나하나의 첫 토큰 시간</h2><small id="scatter-note"></small></header>
-        <div class="body" id="scatter"></div>
-        <div class="legend">
-          <span><i style="background:var(--lime)"></i>짧은 질문</span>
-          <span><i style="background:var(--org)"></i>긴 입력</span>
-          <span><i style="background:var(--hot)"></i>합격선을 넘긴 요청</span>
+  <!-- 시험 중 · 시험 후: 왼쪽은 "합격선을 지켰나", 오른쪽은 "요청 하나하나", 아래는 "어디서 시간이 걸렸나" -->
+  <div id="running" hidden>
+    <div class="lv-main">
+      <div class="lv-left">
+        <div class="verdict" id="verdict"></div>
+        <div class="crit" id="crit"></div>
+        <div class="mini">
+          <div class="mini-h"><b>대기 중 · 실행 중</b><span id="queue-legend"></span></div>
+          <div id="queue"></div>
         </div>
-      </section>
-      <div class="side">
-        <section class="panel" style="flex: 1">
-          <header><h2>대기 중 · 실행 중</h2><small>요청 수</small></header>
-          <div class="body" id="queue"></div>
-          <div class="legend" id="queue-legend"></div>
-        </section>
       </div>
+      <section class="lv-chart">
+        <div class="lv-chart-h"><b id="scatter-title"></b>
+          <span class="lg"><i style="background:var(--lime)"></i>짧은 질문</span>
+          <span class="lg"><i style="background:var(--org)"></i>긴 입력</span>
+          <span class="lg"><i style="background:var(--hot)"></i>합격선을 넘김</span>
+        </div>
+        <div id="scatter"></div>
+      </section>
     </div>
-    <section class="panel">
-      <header><h2>요청이 지나가는 길</h2><small>상자 = 지금 건수 · 선 = 그 구간에서 걸린 시간(P95) · 가장 오래 걸린 구간이 붉게</small></header>
-      <div class="path" id="path"></div>
-    </section>
+    <div class="flow-h"><b>어디서 시간이 걸렸나</b><span>요청이 지나가는 길 · 숫자는 그 구간에서 걸린 시간(P95) · 가장 오래 걸린 구간을 굵게, 합격선을 못 지킬 때는 붉게</span></div>
+    <div class="flow" id="path"></div>
+    <div class="conf" id="settings"></div>
   </div>
 </div>
 </body>
