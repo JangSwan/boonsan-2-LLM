@@ -1,6 +1,9 @@
 /**
  * AdminConsole (EA boundary): 운영자 화면. 모델 교체 요청·상태(sd6), 알림(sd3), 처리 현황.
  * Model Manager는 다른 서브시스템을 호출하지 않으므로 교체·롤백 상태는 여기서 주기적으로 조회한다.
+ *
+ * admin.html?qas 로 열면 모델 교체(sd6) 영역을 숨기고 처리 현황과 알림만 보여 준다.
+ * real GPU에서는 QAS1·2만 재고 모델 교체는 mock에서만 검증했으므로, real 시연 화면에 쓰는 보기다.
  */
 class AdminConsole {
   constructor(root) {
@@ -19,7 +22,11 @@ class AdminConsole {
     });
     root.querySelector('#degrade').addEventListener('click', () => this.injectLowQuality());
 
-    const tick = () => { this.showSwapStatus(); this.showAlerts(); this.showMetrics(); };
+    // QAS 보기: 모델 교체 영역을 숨기고 교체 상태 조회도 하지 않는다
+    const qasView = new URLSearchParams(window.location.search).has('qas');
+    if (qasView) root.querySelectorAll('[data-sd6]').forEach((section) => { section.hidden = true; });
+
+    const tick = () => { if (!qasView) this.showSwapStatus(); this.showAlerts(); this.showMetrics(); };
     tick();
     setInterval(tick, this.cfg.pollIntervalMs);
   }
