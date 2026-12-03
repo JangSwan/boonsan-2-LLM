@@ -16,7 +16,8 @@
   --trk: rgba(44, 42, 32, .10);
   --s1: #a39b82; --s2: #d9a514; --s3: #6f8f1f; --s4: #2c2a20;
   --d1: #8f8972; --d2: #f3cf6b; --d3: #8fa85a; --d4: #e9e2cc;
-  --mono: ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* 숫자·영문만 고정폭으로 그리고, 한글은 본문 글꼴로 떨어지게 한다 (일반 monospace를 앞에 두면 한글 자간이 벌어진다) */
+  --mono: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   --sans: "Pretendard", "Noto Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   color-scheme: light;
 }
@@ -162,3 +163,42 @@ td .wf i { display: block; height: 100%; min-width: 1px; }
 .path .edge.hot { flex-basis: 132px; }
 .seg { grid-template-columns: 118px 1fr 176px; }
 .kv.mid b { font-size: 22px; }
+
+/* 실시간 화면: 한 화면에 들어오게 */
+.live-page { gap: 12px; padding-top: 16px; padding-bottom: 20px; }
+.live-page .top { flex-wrap: nowrap; gap: 10px; }
+.live-page .brand { font-size: 16px; white-space: nowrap; }
+.live-page .pills > * { min-height: 34px; padding: 0 14px; white-space: nowrap; }
+.btn.sm { min-height: 36px; padding: 0 14px; white-space: nowrap; }
+.live { white-space: nowrap; letter-spacing: 0; font-family: var(--sans); font-size: 14px; }
+.conf { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13.5px; color: var(--sub); }
+.conf b { color: var(--ink); font-weight: 700; }
+.conf .warn b { color: var(--brick); }
+.idle { margin: 6vh auto 0; width: min(560px, 100%); background: var(--ink); color: var(--iv); border-radius: 22px; padding: 30px 34px; }
+.idle h2 { margin: 0 0 4px; font-size: 26px; letter-spacing: -.02em; }
+.idle p { margin: 0 0 18px; color: var(--dsub); font-size: 14.5px; }
+.idle dl { display: grid; grid-template-columns: 1fr auto; gap: 0; margin: 0; }
+.idle dt, .idle dd { margin: 0; padding: 10px 0; border-top: 1px solid rgba(245,239,223,.16); font-size: 15px; }
+.idle dd { font-weight: 700; color: var(--lime); text-align: right; }
+.idle dd.warn { color: var(--hot); }
+.live-page .kvs { gap: 10px 34px; align-items: stretch; }
+.live-page .kv span { font-size: 12.5px; font-family: var(--sans); }
+.live-page .kv b { font-size: 26px; }
+.live-page .kv.big b { font-size: 44px; line-height: 1.05; }
+.live-page .cols { gap: 12px; }
+.live-page .panel > header { padding: 12px 18px 0; }
+.live-page .panel .body { padding: 8px 14px 8px; }
+.live-page .legend { padding: 0 18px 10px; }
+.live-page .path { flex-wrap: nowrap; overflow: hidden; gap: 8px; padding: 10px 14px 14px; }
+.live-page .path .node { flex: 1 1 0; min-width: 0; padding: 10px 12px; }
+.live-page .path .node b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-page .path .node strong { font-size: 18px; }
+.live-page .path .node.q { flex: 1.8 1 0; }
+.live-page .path .edge { flex: 0 0 82px; }
+.live-page .path .edge.hot { flex-basis: 112px; }
+.live-page .path .edge.hot b { font-size: 22px; }
+.live-page .path .edge span { font-family: var(--sans); white-space: nowrap; }
+.live-page .kv.big b { font-size: 38px; }
+.live-page .kv b { font-size: 23px; }
+.live-page .path .node b { font-size: 13.5px; }
+.live-page .path .node small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

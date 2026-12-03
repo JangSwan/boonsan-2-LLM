@@ -98,7 +98,7 @@ class QasMonitor {
     const run = this.run;
     if (!run || run.endedAt || !run.traces.length) return;
     run.endedAt = Math.max(...run.traces.map((t) => t.doneAt || t.relayedAt || t.updatedAt));
-    run.name = this.$('name').value.trim() || this.defaultName(run);
+    run.name = this.defaultName(run);
     run.warmupSec = this.Q.warmupSec();
     run.headline = this.Q.headline(run);
     this.saved = this.Q.saveRun(run);
@@ -119,9 +119,12 @@ class QasMonitor {
     const sum = Q.summary(traces, this.mode, now, run ? run.startedAt : 0);
     this.renderHeader(run, live, now);
     this.renderSettings(run, sum);
+    // 부하를 기다리는 동안에는 준비 상태만 보이고, 시험이 시작되면 그래프로 바꾼다
+    this.$('idle').hidden = !!run;
+    this.$('running').hidden = !run;
+    if (!run) return;
     this.renderKpis(sum, traces.length);
     this.renderScatter(traces, run, now);
-    this.renderSegs(traces);
     this.renderQueue(run);
     this.renderPath(traces, sum);
   }
@@ -131,40 +134,41 @@ class QasMonitor {
     el.classList.toggle('on', live);
     const sec = run ? Math.max(0, Math.round((now - run.startedAt) / 1000)) : 0;
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
-    el.lastChild.textContent = live ? ' LIVE ' + mmss : run ? ' 끝 ' + mmss + (this.saved === false ? ' · 저장 실패' : ' · 저장됨') : ' 부하를 기다리는 중';
-    this.$('stop').disabled = !live;
-    const name = this.$('name');
-    if (run && !name.value && document.activeElement !== name) name.placeholder = this.defaultName(run);
+    el.lastChild.textContent = live ? ' 시험 중 ' + mmss : run ? ' 끝 · ' + mmss + (this.saved === false ? ' · 저장 실패' : ' · 저장됨') : ' 부하를 기다리는 중';
+    this.$('stop').hidden = !live;
   }
 
   renderSettings(run, sum) {
     const s = this.Q.settingsOf(this.metrics, this.swap, run ? run.traces : []);
-    const tag = (label, value, warn) => `<span class="tag${warn ? ' warn' : ''}">${label} ${value == null ? '—' : value}</span>`;
-    this.$('settings').innerHTML =
-      tag('엔진', s.engine, s.engine && s.engine !== 'real') + tag('워커', s.workers == null ? null : s.workers + '대') +
-      tag('단계', s.stage) + tag('상한', s.cap) + tag('유형별 인출', s.typedPull == null ? null : s.typedPull ? '켬' : '끔') +
-      `<span class="mono" style="color:var(--sub);font-size:12.5px">입력 ${sum.n}건 = 짧은 질문 ${sum.shortAll} + 긴 입력 ${sum.longAll} · 첫 토큰 ${sum.received} / ${sum.n}</span>`;
+    const mock = s.engine && s.engine !== 'real';
+    const pull = s.typedPull == null ? '—' : s.typedPull ? '켬 (짧은 줄 · 긴 줄)' : '끔 (한 줄)';
+    const item = (label, value, warn) => `<span class="${warn ? 'warn' : ''}">${label} <b>${value == null ? '—' : value}</b></span>`;
+    this.$('settings').innerHTML = item('워커', s.workers == null ? null : s.workers + '대') + item('모델 단계', s.stage) + item('동시 실행 상한', s.cap)
+      + item('유형별 인출', pull) + (s.engine ? item('엔진', s.engine, mock) : '')
+      + (run ? item('입력', `${sum.n}건 (짧은 질문 ${sum.shortAll} · 긴 입력 ${sum.longAll})`) : '');
+    const row = (label, value, warn) => `<dt>${label}</dt><dd class="${warn ? 'warn' : ''}">${value == null ? '확인 안 됨' : value}</dd>`;
+    this.$('checks').innerHTML = row('응답하는 워커', s.workers == null ? null : s.workers + '대', !s.workers)
+      + row('모델 단계', s.stage) + row('동시 실행 상한', s.cap) + row('유형별 대기열 인출', pull);
   }
 
   renderKpis(s, n) {
     const Q = this.Q, slo = Q.slo;
     const kv = (label, value, rule, bad, big) =>
-      `<div class="kv${big ? ' big' : ''}"><span>${label}</span><b class="${n && value !== '—' ? (bad ? 'bad' : 'good') : ''}">${value}</b><span class="slo">${rule}</span></div>`;
+      `<div class="kv${big ? ' big' : ''}"><span>${label}</span><b class="${value === '—' || bad == null ? '' : bad ? 'bad' : 'good'}">${value}</b><span class="slo">${rule}</span></div>`;
     const v = (x, f) => (n && x != null ? f(x) : '—');
     let html;
     if (this.mode === 'qas2') {
-      html = kv('3초 이내 첫 토큰', v(s.withinPct, (x) => x.toFixed(1) + '%'), `기준 ${slo.qas2.withinPct}% 이상 · 판정 ${s.judged}건 (워밍업 ${s.warmupSec}초 제외)`, s.withinPct < slo.qas2.withinPct, true)
-        + kv('전체 TTFT P95', v(s.allP95, (x) => Q.sec(x)), '기준 3초 안', s.allP95 > slo.qas2.ttftMs, true)
-        + kv('짧은 질문 P95', v(s.shortP95, (x) => Q.sec(x)), `${s.short}건`, s.shortP95 > slo.qas2.ttftMs)
-        + kv('긴 입력 P95', v(s.longP95, (x) => Q.sec(x)), `${s.long}건`, s.longP95 > slo.qas2.ttftMs)
-        + kv('처리량', v(s.throughput, (x) => x.toFixed(1) + '건/초'), `실패 ${s.failed}건`, s.failed > 0);
+      html = kv('3초 안에 답이 시작된 비율', v(s.judged ? s.withinPct : null, (x) => x.toFixed(1) + '%'), `기준 ${slo.qas2.withinPct}% 이상 · 판정 ${s.judged}건 (워밍업 ${s.warmupSec}초 제외)`, s.withinPct < slo.qas2.withinPct, true)
+        + kv('첫 토큰 P95 · 전체', v(s.allP95, (x) => Q.sec(x)), '기준 3초 안', s.allP95 > slo.qas2.ttftMs)
+        + kv('첫 토큰 P95 · 짧은 질문', v(s.shortP95, (x) => Q.sec(x)), `${s.short}건`, s.shortP95 > slo.qas2.ttftMs)
+        + kv('첫 토큰 P95 · 긴 입력', v(s.longP95, (x) => Q.sec(x)), `${s.long}건`, s.longP95 > slo.qas2.ttftMs);
     } else {
-      html = kv('기한 초과 + 실패', v(s.overPct, (x) => x.toFixed(1) + '%'), `${s.over}건 / ${s.judged}건 · 기준 ${slo.qas1.overPct}% 이하`, s.overPct > slo.qas1.overPct, true)
-        + kv('짧은 질문 TTFT 최대', v(s.shortMax, (x) => Q.sec(x)), '기준 30초 안', s.shortMax > slo.qas1.shortMs, true)
-        + kv('긴 입력 순번 안내 P95', v(s.ackLongP95, (x) => Q.sec(x)), '기준 1초 안', s.ackLongP95 > slo.qas1.ackMs)
-        + kv('긴 입력 TTFT 최대', v(s.longMax, (x) => Q.sec(x)), '기준 180초 안', s.longMax > slo.qas1.longMs)
-        + kv('실패', n ? s.failed + '건' : '—', '서버 오류 · 격리', s.failed > 0);
+      html = kv('기한을 넘겼거나 실패한 요청', v(s.overPct, (x) => x.toFixed(1) + '%'), `${s.over}건 / ${s.judged}건 · 기준 ${slo.qas1.overPct}% 이하`, s.overPct > slo.qas1.overPct, true)
+        + kv('짧은 질문 · 가장 늦은 첫 토큰', v(s.shortMax, (x) => Q.sec(x)), '기준 30초 안', s.shortMax > slo.qas1.shortMs)
+        + kv('긴 입력 · 순번 안내 P95', v(s.ackLongP95, (x) => Q.sec(x)), '기준 1초 안', s.ackLongP95 > slo.qas1.ackMs)
+        + kv('긴 입력 · 가장 늦은 첫 토큰', v(s.longMax, (x) => Q.sec(x)), '기준 180초 안', s.longMax > slo.qas1.longMs);
     }
+    html += kv('첫 토큰을 받은 요청', `${s.received} / ${s.n}`, s.failed ? `실패 ${s.failed}건` : '실패 없음', null);
     this.$('kpis').innerHTML = html;
   }
 
@@ -176,7 +180,7 @@ class QasMonitor {
     }));
     this.$('scatter-title').textContent = qas2 ? '요청 하나하나의 첫 토큰 시간 · 보낸 시각별' : '요청 하나하나의 첫 토큰 시간 · 대기 순번별';
     this.$('scatter-note').textContent = qas2 ? '가로: 시험 시작 후 보낸 시각(초) · 세로: 첫 토큰까지 걸린 시간' : '가로: 접수했을 때 받은 대기 순번 · 세로: 첫 토큰까지 걸린 시간';
-    const W = 900, H = 470, l = 56, r = 18, t = 16, b = 34, pw = W - l - r, ph = H - t - b;
+    const W = 900, H = 318, l = 56, r = 18, t = 12, b = 30, pw = W - l - r, ph = H - t - b;
     const line = qas2 ? Q.slo.qas2.ttftMs / 1000 : Q.slo.qas1.shortMs / 1000;
     const ymax = Math.max(line * 1.3, ...pts.map((p) => p.y * 1.08));
     const xmax = Math.max(qas2 ? 30 : 50, ...pts.map((p) => p.x * 1.02));
@@ -204,27 +208,10 @@ class QasMonitor {
       : '<div class="empty">부하가 들어오면 요청이 첫 토큰을 받을 때마다 점이 하나씩 찍힙니다</div>';
   }
 
-  renderSegs(traces) {
-    const Q = this.Q, got = traces.filter((t) => t.relayedAt > 0);
-    const vals = Q.segKeys.map((k) => Q.pq(got.map((t) => Q.segs(t)[k]), 0.95));
-    const total = Q.pq(got.map((t) => Q.segs(t).total), 0.95);
-    const box = this.$('segs');
-    if (!got.length || vals.every((v) => v == null)) {
-      box.innerHTML = `<div class="empty">${got.length ? '이 기록에는 구간별 시각이 없습니다' : '첫 토큰을 받은 요청이 생기면 표시됩니다'}</div>`;
-      return;
-    }
-    const max = Math.max(total || 0, ...vals.map((v) => v || 0), 1), hot = vals.indexOf(Math.max(...vals.map((v) => v || 0)));
-    box.innerHTML = vals.map((v, i) =>
-      `<div class="seg${i === hot ? ' hot' : ''}"><span class="nm"><i style="background:var(--s${i + 1})"></i>${Q.segNames[i]}</span>
-        <div class="bar"><u style="left:0;width:${((v || 0) / max * 100).toFixed(1)}%;background:var(--${i === hot ? 'brick' : 's' + (i + 1)});opacity:1"></u></div>
-        <span class="val">${Q.sec(v)}</span></div>`).join('')
-      + `<div class="seg" style="border-top:1.5px solid var(--ink);margin-top:6px;padding-top:12px"><span class="nm">전체 (따로 측정)</span><span></span><span class="val">${Q.sec(total)}</span></div>`;
-  }
-
   renderQueue(run) {
     const Q = this.Q, el = Q.el, series = run ? run.series : [];
     if (series.length < 2) { this.$('queue').innerHTML = '<div class="empty">시험이 시작되면 대기열과 실행 중 수가 그려집니다</div>'; return; }
-    const W = 420, H = 200, l = 40, r = 10, t = 10, b = 26, pw = W - l - r, ph = H - t - b;
+    const W = 420, H = 232, l = 40, r = 10, t = 10, b = 26, pw = W - l - r, ph = H - t - b;
     const typed = series.some((s) => s.ql > 0), cap = Math.max(...series.map((s) => s.cap));
     const tmax = Math.max(10, series[series.length - 1].t / 1000), ymax = Math.max(cap * 1.15, ...series.map((s) => s.q), 10);
     const X = (v) => l + (v / tmax) * pw, Y = (v) => t + ph - (v / ymax) * ph;
@@ -264,12 +251,12 @@ class QasMonitor {
     }
     const cap = m['queue.concurrency-cap'] || 0, active = m['queue.active-leases'] || 0, workers = m['workers.responding'];
     this.$('path').innerHTML =
-      `<div class="node"><b>이용자 · API Client</b><small>보낸 질문</small><strong>${sum.n}</strong></div>` + edge(0, '① 접수')
-      + `<div class="node"><b>Front Gateway</b><small>요청 ID · 순번 안내</small><strong>${traces.filter((t) => t.ackAt > 0).length}</strong></div>`
+      `<div class="node"><b>이용자</b><small>보낸 질문</small><strong>${sum.n}</strong></div>` + edge(0, '① 접수')
+      + `<div class="node"><b>Front Gateway</b><small>순번 안내</small><strong>${traces.filter((t) => t.ackAt > 0).length}</strong></div>`
       + `<div class="node q"><b>Queue Broker</b><small>공용 대기열${typed ? ' · 유형별 인출' : ''}</small>${lanes}</div>` + edge(1, '② 대기열 대기')
       + `<div class="node"><b>Worker ${workers == null ? '' : workers + '대'}</b><small>실행 중 / 상한</small><strong>${active} / ${cap || '—'}</strong><div class="slots"><u style="width:${cap ? Math.min(100, active / cap * 100) : 0}%"></u></div></div>`
       + edge(2, '③ 워커 처리') + edge(3, '④ 전달')
-      + `<div class="node"><b>첫 토큰 받음</b><small>이용자 화면</small><strong>${sum.received} / ${sum.n}</strong></div>`;
+      + `<div class="node"><b>이용자</b><small>첫 토큰 받음</small><strong>${sum.received} / ${sum.n}</strong></div>`;
   }
 }
 
