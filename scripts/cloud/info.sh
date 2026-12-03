@@ -9,6 +9,7 @@ if [ -n "$public" ]; then
   echo "이용자 화면:  http://$public:8140"
   echo "답변 월:      http://$public:8140/wall.html"
   echo "운영자 화면:  http://$public:8140/admin.html"
+  echo "QAS 검증:     http://$public:8140/qas.html (실시간), /qas-analysis.html (분석)"
 else
   echo "공인 IP를 알 수 없습니다 (EC2가 아니거나 공인 IP가 없음)"
 fi

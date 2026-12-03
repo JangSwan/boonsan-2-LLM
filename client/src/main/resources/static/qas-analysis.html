@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QAS 검증 · 분석</title>
+  <link rel="stylesheet" href="css/qas.css">
+  <script src="js/config.js"></script>
+  <script src="js/QasData.js"></script>
+  <script src="js/QasAnalysis.js"></script>
+</head>
+<body>
+<div class="page">
+  <div class="row">
+    <div class="brand"><i><b></b><b></b><b></b></i>LLM 서빙 플랫폼 <small>QAS 검증</small></div>
+    <nav class="pills" aria-label="화면">
+      <a href="qas.html">실시간</a>
+      <a class="on" href="qas-analysis.html" aria-current="page">분석</a>
+    </nav>
+    <div class="grow"></div>
+    <span class="mono" id="notice" style="font-size:12px;color:var(--brick)"></span>
+    <input type="file" id="file" accept=".csv,.json,text/csv,application/json" multiple hidden>
+    <button type="button" class="btn" id="import">CSV · 기록 불러오기</button>
+    <button type="button" class="btn" id="save-csv">CSV 내려받기</button>
+    <button type="button" class="btn fill" id="save-json">기록 내려받기</button>
+  </div>
+
+  <div class="row">
+    <label class="field"><span>기록</span><select id="run"></select></label>
+    <label class="field"><span>비교 대상</span><select id="other"></select></label>
+    <div class="pills" role="group" aria-label="요청 종류">
+      <button type="button" data-kind="all">전체</button>
+      <button type="button" data-kind="short">짧은 질문</button>
+      <button type="button" data-kind="long">긴 입력</button>
+    </div>
+    <div class="pills" role="group" aria-label="합격선">
+      <button type="button" data-over="0">모든 요청</button>
+      <button type="button" data-over="1">SLO 초과만</button>
+    </div>
+    <div class="pills" role="group" aria-label="통계">
+      <button type="button" data-stat="p50">P50</button>
+      <button type="button" data-stat="p95">P95</button>
+      <button type="button" data-stat="max">최대</button>
+    </div>
+    <div class="grow"></div>
+    <span class="tag" id="sel" hidden></span>
+    <button type="button" class="btn" id="clear" hidden>선택 해제</button>
+  </div>
+
+  <div class="empty" id="nothing" hidden>
+    아직 기록이 없습니다. 실시간 화면을 켜 둔 채 부하를 걸면 시험이 끝날 때 자동으로 저장됩니다.<br>
+    부하 생성기의 CSV(<span class="mono">--csv</span>)나 내려받은 기록 파일을 이 화면에 끌어다 놓아도 됩니다.
+  </div>
+
+  <div id="content" class="stack" hidden>
+    <div class="kvs" id="summary"></div>
+
+    <div class="cols">
+      <section class="panel dark wide">
+        <header><h2>시간축</h2><small id="timeline-note"></small></header>
+        <div class="body" id="timeline"></div>
+        <div class="legend">
+          <span><i style="background:var(--lime)"></i>짧은 질문</span>
+          <span><i style="background:var(--org)"></i>긴 입력</span>
+          <span><i style="background:var(--d1)"></i>① 접수</span>
+          <span><i style="background:var(--d2)"></i>② 대기열 대기</span>
+          <span><i style="background:var(--d3)"></i>③ 워커 처리</span>
+          <span><i style="background:var(--d4)"></i>④ 전달</span>
+          <span class="readout" id="readout" hidden></span>
+        </div>
+      </section>
+      <div class="side">
+        <section class="panel">
+          <header><h2 id="scatter-title">대기 순번 × TTFT</h2><small>점 = 요청 · 눌러서 고르기</small></header>
+          <div class="body" id="scatter"></div>
+        </section>
+        <section class="panel" style="flex: 1">
+          <header><h2>구간별 분포</h2><small>P50 · P95 · 최대</small></header>
+          <div id="dist" style="padding: 8px 0 12px"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="cols" style="align-items: flex-start">
+      <section class="panel wide">
+        <header><h2>요청 목록</h2><small id="table-note"></small></header>
+        <div class="tablewrap" id="table" style="margin-top: 6px"></div>
+      </section>
+      <div class="side">
+        <section class="panel dark">
+          <header><h2>요청 한 건</h2><small>시각은 접수 기준</small></header>
+          <div class="detail" id="detail"></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
