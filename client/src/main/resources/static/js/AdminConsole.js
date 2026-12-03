@@ -1,6 +1,9 @@
 /**
  * AdminConsole (EA boundary): 운영자 화면. 모델 교체 요청·상태(sd6), 알림(sd3), 처리 현황.
  * Model Manager는 다른 서브시스템을 호출하지 않으므로 교체·롤백 상태는 여기서 주기적으로 조회한다.
+ *
+ * 모델 교체 영역(sd6)은 admin.html?swap 으로 열었을 때만 보인다. real GPU에서는 QAS 1·2만 재고 모델 교체는
+ * mock에서만 검증했으며, real에서 단계를 바꾸면 워커가 쓰는 KV 용량 값이 달라져 측정 조건이 바뀌기 때문이다.
  */
 class AdminConsole {
   constructor(root) {
@@ -19,7 +22,10 @@ class AdminConsole {
     });
     root.querySelector('#degrade').addEventListener('click', () => this.injectLowQuality());
 
-    const tick = () => { this.showSwapStatus(); this.showAlerts(); this.showMetrics(); };
+    const swapView = new URLSearchParams(window.location.search).has('swap');
+    root.querySelectorAll('[data-sd6]').forEach((section) => { section.hidden = !swapView; });
+
+    const tick = () => { if (swapView) this.showSwapStatus(); this.showAlerts(); this.showMetrics(); };
     tick();
     setInterval(tick, this.cfg.pollIntervalMs);
   }
@@ -61,8 +67,9 @@ class AdminConsole {
     const metrics = await this.get(this.cfg.monitoringUrl + '/api/monitoring/metrics');
     if (!metrics) return;
     const value = (name) => (metrics.find((m) => m.name === name) || {}).value;
-    this.queue.innerHTML = ['queue.length', 'queue.length.short', 'queue.length.long', 'queue.active-leases', 'queue.concurrency-cap', 'queue.quarantined', 'workers.responding']
-      .map((n) => `<div class="stat"><b>${value(n) ?? '—'}</b><span>${n.replace('queue.', '')}</span></div>`).join('');
+    const labels = [['queue.length', '대기 중'], ['queue.length.short', '짧은 줄'], ['queue.length.long', '긴 줄'], ['queue.active-leases', '실행 중'],
+      ['queue.concurrency-cap', '동시 실행 상한'], ['queue.quarantined', '격리'], ['workers.responding', '응답하는 워커']];
+    this.queue.innerHTML = labels.map(([n, label]) => `<div class="stat"><b>${value(n) ?? '—'}</b><span>${label}</span></div>`).join('');
     const workers = {};
     for (const m of metrics) {
       const match = m.name.match(/^worker\.([^.]+)\.(.+)$/);
