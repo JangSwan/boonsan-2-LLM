@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: client
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # 화면 파일을 고쳐 다시 배포했을 때 브라우저가 옛 파일을 쓰지 않게, 매번 서버에 바뀌었는지 묻게 한다
+          no-cache: true
 
 management:
   endpoints:
