@@ -30,8 +30,11 @@ public class StreamRelay {
     private final Clock clock;
     private final FrontGatewayProperties properties;
     private final Map<String, Channel> channels = new ConcurrentHashMap<>();
+    private final RequestTraceLog requestTraceLog;
 
-    public StreamRelay(DuplicateFilter duplicateFilter, Clock clock, FrontGatewayProperties properties) {
+    public StreamRelay(DuplicateFilter duplicateFilter, Clock clock, FrontGatewayProperties properties,
+                       RequestTraceLog requestTraceLog) {
+        this.requestTraceLog = requestTraceLog;
         this.duplicateFilter = duplicateFilter;
         this.clock = clock;
         this.properties = properties;
@@ -87,6 +90,7 @@ public class StreamRelay {
                         new StreamChunk(chunk.requestId(), chunk.seq(), "", false, true));
                 log.info("event=stream.completed requestId={} lastSeq={} msg=재시도한 답이 더 짧아 마지막 표시만 보내고 SSE 종료",
                         chunk.requestId(), chunk.seq());
+                requestTraceLog.completed(chunk.requestId());
                 channel.complete();
             }
             return;
@@ -95,11 +99,13 @@ public class StreamRelay {
             channel.session.advance(chunk.seq());
         }
         if (chunk.isFirst()) {
+            requestTraceLog.relayed(chunk.requestId());
             log.info("event=stream.first-token requestId={} msg=첫 토큰 전달", chunk.requestId());
         }
         if (chunk.isLast()) {
             log.info("event=stream.completed requestId={} lastSeq={} msg=답변 완료, SSE 종료",
                     chunk.requestId(), chunk.seq());
+            requestTraceLog.completed(chunk.requestId());
             channel.complete();
         }
     }
@@ -118,6 +124,7 @@ public class StreamRelay {
         try (var ignored = MDC.putCloseable("requestId", requestId)) {
             log.warn("event=request.failed requestId={} code={} msg={}", requestId, code, message);
         }
+        requestTraceLog.failed(requestId);
         channel.send(ApiPaths.SseEvents.FAILURE,
                 new ErrorResponse(code, message, requestId, properties.instanceId(), clock.millis()));
         channel.complete();

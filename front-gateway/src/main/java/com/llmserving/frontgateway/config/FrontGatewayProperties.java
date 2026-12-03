@@ -19,6 +19,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param brokerRetryBackoffMs     모든 주소가 실패했을 때 다시 시도하기 전 쉬는 시간
  * @param wideCharTokens           한글·한자·가나 1글자를 몇 토큰으로 셀지 (0 이하면 다른 글자처럼 charsPerToken으로 나눈다).
  *                                 Llama 토크나이저는 한글을 대략 1글자 1토큰 안팎으로 쪼갠다 (트러블슈팅 R4)
+ * @param traceCapacity            구간 계측 기록을 보관할 최근 요청 수 (RequestTraceLog)
  */
 @ConfigurationProperties("llm.front-gateway")
 public record FrontGatewayProperties(
@@ -33,5 +34,6 @@ public record FrontGatewayProperties(
         List<String> corsOrigins,
         long brokerRetryBudgetMs,
         long brokerRetryBackoffMs,
-        double wideCharTokens) {
+        double wideCharTokens,
+        int traceCapacity) {
 }

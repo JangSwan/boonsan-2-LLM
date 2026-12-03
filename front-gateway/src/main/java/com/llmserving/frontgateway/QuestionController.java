@@ -28,13 +28,15 @@ public class QuestionController {
     private final VersionTagger versionTagger;
     private final AdmissionPort queueBrokerClient;
     private final StreamRelay streamRelay;
+    private final RequestTraceLog requestTraceLog;
     private final Clock clock;
     private final int charsPerToken;
     private final double wideCharTokens;
 
     public QuestionController(RequestIdIssuer requestIdIssuer, VersionTagger versionTagger,
                               AdmissionPort queueBrokerClient, StreamRelay streamRelay, Clock clock,
-                              FrontGatewayProperties properties) {
+                              FrontGatewayProperties properties, RequestTraceLog requestTraceLog) {
+        this.requestTraceLog = requestTraceLog;
         this.requestIdIssuer = requestIdIssuer;
         this.versionTagger = versionTagger;
         this.queueBrokerClient = queueBrokerClient;
@@ -53,10 +55,12 @@ public class QuestionController {
             String versionTag = versionTagger.tag(new Request(requestId, null, inputTokens, now, text));
             Request request = new Request(requestId, versionTag, inputTokens, now, text);
             SseSession session = streamRelay.open(requestId);
+            requestTraceLog.received(requestId, versionTag, inputTokens, now);
             log.info("event=request.received requestId={} versionTag={} inputTokens={} msg=질문 접수",
                     requestId, versionTag, inputTokens);
             try {
                 int position = queueBrokerClient.enqueue(request);
+                requestTraceLog.acked(requestId, position);
                 streamRelay.notifyPosition(requestId, position);
             } catch (RuntimeException e) {
                 streamRelay.notifyError(requestId, ErrorCode.UPSTREAM_UNAVAILABLE, "접수하지 못했습니다: " + e.getMessage());

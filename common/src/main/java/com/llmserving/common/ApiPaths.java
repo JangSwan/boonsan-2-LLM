@@ -28,6 +28,10 @@ public final class ApiPaths {
         public static final String STREAM_CHUNKS = BASE + "/streams/{requestId}/chunks";
         /** broker가 격리된 요청의 실패를 통지 (FailureNotifier → StreamRelay.notifyFailure). */
         public static final String FAILURES = BASE + "/failures/{requestId}";
+        /** 워커가 첫 토큰과 함께 요청의 구간 시각을 알림 (StreamPublisher → RequestTraceLog). */
+        public static final String STREAM_TIMING = BASE + "/streams/{requestId}/timing";
+        /** 요청별 구간 기록 조회 (Web UI → RequestTraceLog). updatedAfter 이후 바뀐 기록만 준다. */
+        public static final String TRACES = BASE + "/traces";
     }
 
     /** broker: 접수, lease, 회수, 큐 지표, 복제. */

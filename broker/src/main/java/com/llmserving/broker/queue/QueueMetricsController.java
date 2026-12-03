@@ -24,6 +24,6 @@ public class QueueMetricsController {
     public QueueMetricsResponse metrics() {
         return new QueueMetricsResponse(sharedQueue.length(), quarantineQueue.list().size(),
                 leaseLimiter.getActiveLeases(), leaseLimiter.getConcurrencyCap(), clock.millis(),
-                sharedQueue.shortLength(), sharedQueue.longLength());
+                sharedQueue.shortLength(), sharedQueue.longLength(), sharedQueue.isTypedPullEnabled());
     }
 }

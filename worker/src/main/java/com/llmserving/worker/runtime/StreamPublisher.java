@@ -1,7 +1,9 @@
 package com.llmserving.worker.runtime;
 
 import com.llmserving.common.ApiPaths;
+import com.llmserving.common.RequestTiming;
 import com.llmserving.common.StreamChunk;
+import com.llmserving.worker.adapter.RequestTimings;
 import com.llmserving.worker.adapter.StreamPort;
 import com.llmserving.worker.config.WorkerProperties;
 import java.util.ArrayList;
@@ -24,8 +26,10 @@ public class StreamPublisher implements StreamPort {
 
     private final RestClient restClient;
     private final List<ExecutorService> lanes = new ArrayList<>();
+    private final RequestTimings requestTimings;
 
-    public StreamPublisher(RestClient.Builder builder, WorkerProperties properties) {
+    public StreamPublisher(RestClient.Builder builder, WorkerProperties properties, RequestTimings requestTimings) {
+        this.requestTimings = requestTimings;
         this.restClient = builder.clone().baseUrl(properties.frontGatewayUrl()).build();
         int count = Math.max(1, properties.streamLanes());
         for (int i = 0; i < count; i++) {
@@ -44,6 +48,8 @@ public class StreamPublisher implements StreamPort {
     }
 
     private void send(StreamChunk chunk) {
+        // 구간 계측: 첫 토큰을 내보내는 시각을 푸시 전에 잡는다 (푸시 왕복 시간은 ④ 전달 구간에 속한다)
+        RequestTiming timing = chunk.isFirst() ? requestTimings.firstToken(chunk.requestId()) : null;
         try {
             restClient.post()
                     .uri(ApiPaths.FrontGateway.STREAM_CHUNKS, chunk.requestId())
@@ -53,6 +59,14 @@ public class StreamPublisher implements StreamPort {
                     .toBodilessEntity();
             if (chunk.isFirst()) {
                 log.info("event=stream.first-token requestId={} msg=첫 토큰 푸시", chunk.requestId());
+            }
+            if (timing != null) {
+                restClient.post()
+                        .uri(ApiPaths.FrontGateway.STREAM_TIMING, chunk.requestId())
+                        .header(ApiPaths.HEADER_REQUEST_ID, chunk.requestId())
+                        .body(timing)
+                        .retrieve()
+                        .toBodilessEntity();
             }
         } catch (RestClientException e) {
             log.warn("event=stream.publish-failed requestId={} seq={} msg=토큰 푸시 실패: {}",
