@@ -1063,3 +1063,36 @@ EA 시퀀스의 메시지는 한국어 설명으로 되어 있다. 아래 표의
 
 **새 워커의 ID**
 - worker-spare는 자기 `INSTANCE_ID`로 합류한다. `Replenisher.onInstanceReady(instanceId)`의 instanceId와 이후 하트비트의 workerId가 같다.
+
+### 구간 계측 (요청이 어느 구간에서 시간을 썼는지)
+
+QAS 1·2 시연과 실패 원인 확인을 위해 구현에서 더한 계측이다. 업무 흐름은 이 값에 의존하지 않는다 (꺼도 요청 처리는 같다).
+
+구간은 런타임 뷰의 연결선을 따른다.
+
+| 구간 | 연결선 | 계산 | 시계 |
+|---|---|---|---|
+| ① 접수 | Web UI · API Client → Front Gateway → Queue Broker (enqueue) | 큐 적재 시각 − 접수 시각 | Front Gateway, broker |
+| ② 대기열 대기 | Queue Broker 안에서 Worker의 pull이 올 때까지 | 워커가 받은 시각 − 큐 적재 시각 | broker, worker |
+| ③ 워커 처리 | Worker가 받은 뒤 첫 토큰을 만들 때까지 | 첫 토큰 생성 시각 − 워커가 받은 시각 | worker |
+| ④ 전달 | Worker → Front Gateway (stream) → 이용자 | 첫 토큰 전달 시각 − 첫 토큰 생성 시각 | worker, Front Gateway |
+| 전체 | 접수부터 첫 토큰 전달까지 | 첫 토큰 전달 시각 − 접수 시각 | Front Gateway |
+
+- 전체는 Front Gateway 한 곳의 시계로 잰다. ①②④는 서버 두 대의 시계 차이가 섞인다(같은 리전 EC2는 수 ms 수준). 음수가 나오면 화면은 0으로 본다.
+- 구간별 통계(P95 등)는 더해도 전체의 통계가 되지 않는다. 전체는 따로 잰 값을 쓴다.
+- 합격 판정의 기준은 부하 생성기(이용자 쪽에서 잰 값)다. 화면의 값은 서버 안에서 잰 것이라 접속이 몰릴 때 이용자 쪽 값보다 조금 작게 나온다.
+
+흐름과 추가한 것:
+
+1. broker `LeaseController`가 lease 응답에 큐 적재 시각(`LeaseResponse.enqueuedAt`)을 싣는다.
+2. worker `LeaseRestAdapter`가 pull 응답을 받은 시각을 `RequestTimings`(기술 보조, `worker.adapter`)에 적는다.
+3. worker `StreamPublisher`가 첫 토큰을 보낼 때 `RequestTiming`(적재·받은·첫 토큰 시각, 워커 ID, 엔진 종류)을 Front Gateway로 보낸다 (`POST /api/front-gateway/streams/{requestId}/timing`, 기존 Worker → Front Gateway 연결선).
+4. front-gateway `RequestTraceLog`(기술 보조)가 요청마다 접수, 적재 응답, 워커가 알린 시각, 첫 토큰 전달, 종료를 모은다. 최근 `llm.front-gateway.trace-capacity`건만 보관한다.
+5. 운영자 화면이 `GET /api/front-gateway/traces?updatedAfter=`로 읽는다 (`TraceController`, 기존 Web UI → Front Gateway 연결선).
+6. 큐 지표에 유형별 인출 여부(`QueueMetricsResponse.typedPull` → 지표 `queue.typed-pull`)를 더해, 시험 때 적용된 설정을 화면에 보인다.
+
+화면 (client, 정적 페이지):
+
+- `qas.html` 실시간 (`QasMonitor`): 요청별 점 그래프와 합격선, 합격선 대비 숫자, 구간별 P95, 대기열·실행 중, 요청이 지나가는 길. 새 요청이 들어오면 시험을 자동으로 시작하고, 모두 끝나면 브라우저에 저장한다.
+- `qas-analysis.html` 분석 (`QasAnalysis`): 저장된 시험·서버에 남은 기록·파일(이 화면의 JSON, 부하 생성기 CSV)을 열어 시간축, 분포, 요청 목록, 요청 한 건의 구간 시각을 본다. 판단 규칙은 두지 않는다.
+- `QasData`: 두 화면이 함께 쓰는 구간 계산, 합격선, 기록 저장·불러오기.

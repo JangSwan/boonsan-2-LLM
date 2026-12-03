@@ -42,3 +42,5 @@ llm:
     cors-origins: ${CORS_ORIGINS:http://localhost:8140}
     broker-retry-budget-ms: 20000
     broker-retry-backoff-ms: 300
+    # 구간 계측: 요청별 구간 기록을 최근 몇 건까지 보관할지 (운영자 화면의 실시간·분석 화면이 읽는다)
+    trace-capacity: 20000

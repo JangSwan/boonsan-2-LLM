@@ -53,6 +53,7 @@ public class MetricsCollector {
             record("queue.concurrency-cap", r.concurrencyCap());
             record("queue.length.short", r.shortLength());
             record("queue.length.long", r.longLength());
+            record("queue.typed-pull", r.typedPull() ? 1 : 0);
         });
     }
 

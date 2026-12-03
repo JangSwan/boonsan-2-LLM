@@ -51,6 +51,7 @@ public class LeaseController {
 
     private static LeaseResponse toResponse(Lease lease, boolean withRequest, long epoch) {
         return new LeaseResponse(lease.getLeaseId(), lease.getRequestId(), lease.getWorkerId(),
-                lease.getExpiresAt(), withRequest ? lease.getItem().getRequest() : null, epoch);
+                lease.getExpiresAt(), withRequest ? lease.getItem().getRequest() : null, epoch,
+                lease.getItem().getEnqueuedAt());
     }
 }

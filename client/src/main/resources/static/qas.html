@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QAS 검증 · 실시간</title>
+  <link rel="stylesheet" href="css/qas.css">
+  <script src="js/config.js"></script>
+  <script src="js/QasData.js"></script>
+  <script src="js/QasMonitor.js"></script>
+</head>
+<body>
+<div class="page">
+  <div class="row">
+    <div class="brand"><i><b></b><b></b><b></b></i>LLM 서빙 플랫폼 <small>QAS 검증</small></div>
+    <nav class="pills" aria-label="화면">
+      <a class="on" href="qas.html" aria-current="page">실시간</a>
+      <a href="qas-analysis.html">분석</a>
+    </nav>
+    <div class="pills" role="group" aria-label="시험 종류">
+      <button type="button" data-mode="qas1">QAS 1 폭주</button>
+      <button type="button" data-mode="qas2">QAS 2 평시</button>
+    </div>
+    <div class="grow"></div>
+    <span class="live" id="live"><i></i> 부하를 기다리는 중</span>
+    <label class="field" id="warmup-field" hidden><span>워밍업 (초)</span><input id="warmup" type="number" min="0" step="5" style="min-width: 60px; width: 60px"></label>
+    <label class="field"><span>시험 이름 (비우면 자동)</span><input id="name" type="text" autocomplete="off"></label>
+    <button type="button" class="btn" id="start">새 시험</button>
+    <button type="button" class="btn fill" id="stop" disabled>끝내고 저장</button>
+  </div>
+
+  <div class="row" id="settings"></div>
+  <div class="kvs" id="kpis"></div>
+
+  <div class="cols">
+    <section class="panel dark wide">
+      <header><h2 id="scatter-title">요청 하나하나의 첫 토큰 시간</h2><small id="scatter-note"></small></header>
+      <div class="body" id="scatter"></div>
+      <div class="legend">
+        <span><i style="background:var(--lime)"></i>짧은 질문</span>
+        <span><i style="background:var(--org)"></i>긴 입력</span>
+        <span><i style="background:var(--hot)"></i>합격선을 넘긴 요청</span>
+      </div>
+    </section>
+    <div class="side">
+      <section class="panel">
+        <header><h2>구간별 소요 시간</h2><small>첫 토큰을 받은 요청의 P95</small></header>
+        <div id="segs" style="padding: 8px 0 12px"></div>
+      </section>
+      <section class="panel" style="flex: 1">
+        <header><h2>대기열 · 실행 중</h2><small>Monitoring 지표</small></header>
+        <div class="body" id="queue"></div>
+        <div class="legend" id="queue-legend"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel">
+    <header><h2>요청이 지나가는 길</h2><small>런타임 뷰의 요소와 연결선 · 선 위 숫자는 구간 P95 · 가장 오래 걸린 구간을 굵게</small></header>
+    <div class="path" id="path"></div>
+  </section>
+</div>
+</body>
+</html>

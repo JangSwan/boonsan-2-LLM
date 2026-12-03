@@ -29,8 +29,10 @@ public class LeaseRestAdapter implements LeasePort {
     private final Map<String, String> leaseByRequest = new ConcurrentHashMap<>();
     private volatile int current;
     private volatile long maxEpoch;
+    private final RequestTimings requestTimings;
 
-    public LeaseRestAdapter(RestClient.Builder builder, WorkerProperties properties) {
+    public LeaseRestAdapter(RestClient.Builder builder, WorkerProperties properties, RequestTimings requestTimings) {
+        this.requestTimings = requestTimings;
         this.urls = List.copyOf(properties.brokerUrls());
         this.brokers = urls.stream().map(url -> builder.clone().baseUrl(url).build()).toList();
     }
@@ -47,7 +49,10 @@ public class LeaseRestAdapter implements LeasePort {
         if (response == null || response.leases() == null) {
             return List.of();
         }
-        response.leases().forEach(l -> leaseByRequest.put(l.requestId(), l.leaseId()));
+        response.leases().forEach(l -> {
+            leaseByRequest.put(l.requestId(), l.leaseId());
+            requestTimings.pulled(l);
+        });
         return response.leases();
     }
 
