@@ -191,28 +191,28 @@ class QasMonitor {
     this.$('scatter-title').textContent = qas2 ? '요청 하나하나의 첫 토큰 시간 (보낸 순서대로)' : '요청 하나하나의 첫 토큰 시간 (줄 선 순서대로)';
     const W = Math.max(480, box.clientWidth), H = Math.max(280, box.clientHeight), l = 52, r = 16, t = 14, b = 40, pw = W - l - r, ph = H - t - b;
     const line = qas2 ? Q.slo.qas2.ttftMs / 1000 : Q.slo.qas1.shortMs / 1000;
-    const ymax = Math.max(line * 1.3, ...pts.map((p) => p.y * 1.08));
+    const ymax = Math.max(line * 1.18, ...pts.map((p) => p.y * 1.08));
     const xmax = Math.max(qas2 ? 30 : 50, ...pts.map((p) => p.x * 1.02));
     const X = (v) => l + (v / xmax) * pw, Y = (v) => t + ph - (Math.min(v, ymax) / ymax) * ph;
     let o = '';
     for (const v of Q.ticks(ymax, 4)) {
-      o += el('line', { x1: l, x2: W - r, y1: Y(v), y2: Y(v), stroke: 'rgba(245,239,223,.10)' })
-        + el('text', { x: l - 10, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 13, fill: 'var(--dsub)' }, v + '초');
+      o += el('line', { x1: l, x2: W - r, y1: Y(v), y2: Y(v), stroke: 'var(--trk)' })
+        + el('text', { x: l - 10, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 13, fill: 'var(--sub)' }, v + '초');
     }
     for (const v of Q.ticks(xmax, 5)) {
-      o += el('text', { x: X(v), y: H - 18, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--dsub)' }, qas2 ? v + '초' : v);
+      o += el('text', { x: X(v), y: H - 18, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--sub)' }, qas2 ? v + '초' : v);
     }
-    o += el('text', { x: W - r, y: H - 2, 'text-anchor': 'end', 'font-size': 12, fill: 'var(--dsub)' }, qas2 ? '시험 시작 후 보낸 시각 →' : '접수했을 때 받은 대기 순번 →');
+    o += el('text', { x: W - r, y: H - 2, 'text-anchor': 'end', 'font-size': 12, fill: 'var(--sub)' }, qas2 ? '시험 시작 후 보낸 시각 →' : '접수했을 때 받은 대기 순번 →');
     if (qas2 && run) {
       const w = Q.warmupSec();
-      o += el('rect', { x: l, y: t, width: Math.min(w, xmax) / xmax * pw, height: ph, fill: 'rgba(245,239,223,.06)' })
-        + el('text', { x: l + 8, y: t + 18, 'font-size': 12, fill: 'var(--dsub)' }, '워밍업 (판정 제외)');
+      o += el('rect', { x: l, y: t, width: Math.min(w, xmax) / xmax * pw, height: ph, fill: 'rgba(44,42,32,.05)' })
+        + el('text', { x: l + 8, y: t + 18, 'font-size': 12, fill: 'var(--sub)' }, '워밍업 (판정 제외)');
     }
     for (const p of pts) {
-      o += el('circle', { cx: X(p.x).toFixed(1), cy: Y(p.y).toFixed(1), r: p.over ? 5 : 3.4, fill: p.over ? 'var(--hot)' : p.long ? 'var(--org)' : 'var(--lime)', 'fill-opacity': p.over ? 1 : .82 });
+      o += el('circle', { cx: X(p.x).toFixed(1), cy: Y(p.y).toFixed(1), r: p.over ? 5 : 3.4, fill: p.over ? 'var(--brick)' : p.long ? 'var(--orgd)' : 'var(--limed)', 'fill-opacity': p.over ? 1 : .78 });
     }
-    o += el('line', { x1: l, x2: W - r, y1: Y(line), y2: Y(line), stroke: 'var(--hot)', 'stroke-width': 2, 'stroke-dasharray': '8 6' })
-      + el('text', { x: l + 8, y: Y(line) - 9, 'font-size': 14, 'font-weight': 700, fill: 'var(--hot)' },
+    o += el('line', { x1: l, x2: W - r, y1: Y(line), y2: Y(line), stroke: 'var(--brick)', 'stroke-width': 2, 'stroke-dasharray': '8 6' })
+      + el('text', { x: l + 8, y: Y(line) - 9, 'font-size': 14, 'font-weight': 700, fill: 'var(--brick)' },
         qas2 ? '합격선 3초' : '짧은 질문 합격선 30초 (긴 입력은 180초)');
     box.innerHTML = pts.length ? el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '요청별 첫 토큰 시간' }, o)
       : '<div class="empty">요청이 첫 토큰을 받을 때마다 점이 하나씩 찍힙니다</div>';
@@ -245,7 +245,7 @@ class QasMonitor {
     const p95 = Q.segKeys.map((k) => Q.pq(got.map((t) => Q.segs(t)[k]), 0.95));
     const hot = p95.every((v) => v == null) ? -1 : p95.indexOf(Math.max(...p95.map((v) => v || 0)));
     const edge = (i, label) => `<div class="e${i === hot ? ' hot' : ''}"><span>${label}</span><u></u><b>${Q.sec(p95[i], 1).replace('s', '초')}</b></div>`;
-    const node = (name, note) => `<div class="n"><i></i><b>${name}</b><span>${note}</span></div>`;
+    const node = (name, note) => `<div class="n"><b>${name}</b><span>${note}</span></div>`;
     const typed = m['queue.typed-pull'] === 1, q = m['queue.length'] || 0;
     const waiting = typed ? `대기 ${q} (짧은 ${m['queue.length.short'] || 0} · 긴 ${m['queue.length.long'] || 0})` : `대기 ${q} (한 줄)`;
     const cap = m['queue.concurrency-cap'], workers = m['workers.responding'];

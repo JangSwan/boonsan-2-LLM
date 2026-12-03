@@ -280,3 +280,22 @@ td .wf i { display: block; height: 100%; min-width: 1px; }
 #queue-legend { display: flex; gap: 12px; }
 .flow.ok .e.hot span, .flow.ok .e.hot b { color: var(--ink); }
 .flow.ok .e.hot u { background: var(--ink); }
+
+/* 실시간 화면 4차: 짙은 판을 없애고 밝은 판으로. 요청이 지나가는 길은 점 대신 이름표 카드로 */
+.lv-chart { background: rgba(255, 253, 247, .62); color: var(--ink); border: 1px solid var(--gb); }
+.lv-chart-h .lg { color: var(--sub); }
+#scatter .empty { color: var(--sub); }
+.idle { background: rgba(255, 253, 247, .7); color: var(--ink); border: 1px solid var(--gb); }
+.idle p { color: var(--sub); }
+.idle dt, .idle dd { border-top-color: var(--gb); }
+.idle dd { color: var(--olive); } .idle dd.warn { color: var(--brick); }
+.flow { align-items: center; padding: 14px 0 4px; gap: 10px; }
+.flow .n { min-width: 112px; padding: 9px 16px 10px; gap: 1px; border-radius: 14px; background: rgba(255, 253, 247, .8); border: 1.5px solid var(--ink); }
+.flow .n b { font-size: 15px; }
+.flow .n span { font-size: 13px; }
+.flow .e { display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 56px; }
+.flow .e span { position: static; font-size: 13px; }
+.flow .e u { width: 100%; height: 2px; opacity: .45; }
+.flow .e b { margin: 0; font-size: 18px; line-height: 1.1; }
+.flow .e.hot b { font-size: 26px; margin: 0; }
+.flow .e.plain u { margin: auto 0; }
