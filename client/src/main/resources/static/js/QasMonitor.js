@@ -182,9 +182,9 @@ class QasMonitor {
       <div class="vd"><b class="hero${!pending && c.pct.toFixed(c.pctDigits).length > 3 ? ' wide' : ''} ${pending || !official ? 'none' : c.pass ? 'good' : 'bad'}">${pending ? '—' : c.pct.toFixed(c.pctDigits) + '<i>%</i>'}</b>
         ${official ? `<b class="word ${c.pass ? 'good' : 'bad'}">${c.pass ? '합격' : '불합격'}</b>` : ''}</div>
       <span class="sub">${c.total} · ${c.limit}${qas2 ? ` · 워밍업 ${official ? run.official.warmupSec : s.warmupSec}초 제외` : ''}</span>`;
-    const rows = c.rows.map((r) => `<div class="r"><i class="dot ${!n ? '' : r.n ? 'bad' : 'good'}"></i>
+    const rows = c.rows.map((r) => `<div class="r"><i class="dot ${!n ? '' : r.n && !r.sum ? 'bad' : 'good'}"></i>
       <span class="n">${r.name}<small>${r.limit} · ${r.target}건</small></span><span class="v2">${n ? r.value.split(' · ')[0] : ''}</span>
-      <b class="cnt ${r.n ? 'bad' : ''}">${n ? r.n + '건' : '—'}</b></div>`).join('');
+      <b class="cnt ${r.n && !r.sum ? 'bad' : ''}">${n ? r.n + '건' : '—'}</b></div>`).join('');
     const live = run && !run.endedAt, pct = s.n ? (s.received / s.n) * 100 : 0;
     this.$('crit').innerHTML = rows
       + (live ? `<div class="prog"><span>첫 토큰을 받은 요청</span><b>${s.received} / ${s.n}</b><u><i style="width:${pct.toFixed(1)}%"></i></u></div>` : '');

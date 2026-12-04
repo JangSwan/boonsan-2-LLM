@@ -37,7 +37,7 @@
       <button type="button" data-over="0">모든 요청</button>
       <button type="button" data-over="1">합격선을 넘긴 것만</button>
     </div>
-    <div class="pills" role="group" aria-label="통계">
+    <div class="pills" role="group" aria-label="통계" data-stats>
       <button type="button" data-stat="p50">P50</button>
       <button type="button" data-stat="p95">P95</button>
       <button type="button" data-stat="max">최대</button>
@@ -57,37 +57,18 @@
     <section class="panel judge" id="summary"></section>
     <div class="conf" id="conf"></div>
 
+    <!-- 점 그래프: 요청 하나가 점 하나. 눌러서 고른다 -->
+    <section class="panel">
+      <header><h2 id="scatter-title">대기 순번 × 첫 토큰</h2>
+        <small class="legend" style="margin:0"><span><i style="background:var(--limed)"></i>짧은 질문</span><span><i style="background:var(--orgd)"></i>긴 입력</span><span><i style="background:var(--brick)"></i>합격선 넘김</span></small></header>
+      <div class="body big" id="scatter"></div>
+    </section>
+
     <!-- 요소별 소요 시간: 요청이 지나가는 런타임 요소마다 얼마가 걸렸나 -->
     <section class="panel">
       <header><h2>요소별 소요 시간</h2><small id="dist-note"></small></header>
       <div id="dist"></div>
     </section>
-
-    <!-- 시간축도 접어 둔다 -->
-    <details class="fold" id="tl">
-    <summary><b>시간축</b></summary>
-    <div class="cols">
-      <section class="panel wide">
-        <header><h2>시간축</h2><small id="timeline-note"></small></header>
-        <div class="body" id="timeline"></div>
-        <div class="legend">
-          <span><i style="background:var(--limed)"></i>짧은 질문</span>
-          <span><i style="background:var(--orgd)"></i>긴 입력</span>
-          <span><i style="background:var(--s1)"></i>① Front Gateway 접수</span>
-          <span><i style="background:var(--s2)"></i>② Queue Broker 대기</span>
-          <span><i style="background:var(--s3)"></i>③ Worker 처리</span>
-          <span><i style="background:var(--s4)"></i>④ Front Gateway 전달</span>
-          <span class="readout" id="readout" hidden></span>
-        </div>
-      </section>
-      <div class="side">
-        <section class="panel" style="flex: 1">
-          <header><h2 id="scatter-title">대기 순번 × 첫 토큰</h2><small>점 = 요청 · 눌러서 고르기</small></header>
-          <div class="body" id="scatter"></div>
-        </section>
-      </div>
-    </div>
-    </details>
 
     <!-- 요청 목록은 접어 둔다. 판정 근거의 줄이나 점을 누르면 펼쳐진다 -->
     <details class="fold" id="list">
