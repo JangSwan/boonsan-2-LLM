@@ -307,7 +307,7 @@ class QasAnalysis {
     box.onclick = (e) => { const id = e.target.getAttribute && e.target.getAttribute('data-id'); if (id) { this.picked = id; this.$('list').open = true; this.render(); } };
   }
 
-  /** 요소별 소요 시간: 요청이 지나가는 요소 순서대로, 종류별로 한 줄씩. 아래는 긴 입력 순번 안내와 1초 선. */
+  /** 요소별 소요 시간: 요청이 지나가는 요소 순서대로, 종류별로 한 줄씩. 아래는 긴 입력 순번 안내와 그 합격선. */
   renderDist(list) {
     const Q = this.Q, run = this.run, stat = this.f.stat, statName = { p50: 'P50', p95: 'P95', max: '최대' }[stat];
     const got = list.filter((t) => t.relayedAt > 0);
@@ -327,7 +327,7 @@ class QasAnalysis {
       return `<div class="el-row"><div class="k"><b>${r.name}</b><span>${r.n}건</span></div><div class="bars">${bar}</div>
         <div class="t"><b class="${r.total > r.limit ? 'bad' : ''}">${sec(r.total)}</b><span>전체 ${statName} · 합격선 ${r.limit / 1000}초</span></div></div>`;
     }).join('');
-    // 긴 입력 순번 안내 (QAS 1의 1초 기준): ① Front Gateway 접수 안에서 순번을 내보낸 시각까지
+    // 긴 입력 순번 안내 (QAS 1의 순번 안내 기준): ① Front Gateway 접수 안에서 순번을 내보낸 시각까지
     let ackRow = '';
     if (run.mode === 'qas1') {
       const acks = list.filter((t) => Q.kind(t) === 'long').map((t) => Q.segs(t).ack).filter((v) => v != null).sort((a, b) => a - b);
@@ -335,7 +335,7 @@ class QasAnalysis {
         const lim = Q.slo.qas1.ackMs, max = acks[acks.length - 1], p95 = Q.pq(acks, 0.95), over = acks.filter((v) => v > lim).length, sc = Math.max(lim * 1.5, max * 1.05);
         const ticks = acks.map((v) => `<i class="${v > lim ? 'o' : ''}" style="left:${(v / sc * 100).toFixed(2)}%"></i>`).join('');
         ackRow = `<div class="el-row ack"><div class="k"><b>긴 입력 순번 안내</b><span>${acks.length}건 · 선 하나 = 요청 하나</span></div>
-          <div class="strip">${ticks}<em style="left:${(lim / sc * 100).toFixed(2)}%"><span>합격선 1초</span></em></div>
+          <div class="strip">${ticks}<em style="left:${(lim / sc * 100).toFixed(2)}%"><span>합격선 ${lim / 1000}초</span></em></div>
           <div class="t"><b class="${over ? 'bad' : ''}">${sec(p95)}</b><span>P95 · 가장 늦은 ${sec(max)} · 넘긴 ${over}건</span></div></div>`;
       }
     }

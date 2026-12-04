@@ -13,7 +13,7 @@
     /** 이 토큰 수 이상이면 긴 입력으로 본다 (broker 유형별 인출의 기준과 같은 값). */
     longTokens: cfg.longThresholdTokens || 2000,
     slo: {
-      qas1: { shortMs: 30000, longMs: 180000, ackMs: 1000, overPct: 0.1 },
+      qas1: { shortMs: 30000, longMs: 180000, ackMs: 1500, overPct: 0.1 },   // 순번 안내는 12/4 팀 결정으로 1초 → 1.5초
       qas2: { ttftMs: 3000, withinPct: 95, warmupSec: 20 },
     },
     segNames: ['① Front Gateway 접수', '② Queue Broker 대기', '③ Worker 처리', '④ Front Gateway 전달'],
@@ -80,7 +80,7 @@
         rows: [
           { key: 'short', name: '짧은 질문 첫 토큰', limit: '30초 안', value: `가장 늦은 ${sec(s.shortMax)}`, hit: late('short'), n: count(late('short')) },
           { key: 'long', name: '긴 입력 첫 토큰', limit: '180초 안', value: `가장 늦은 ${sec(s.longMax)}`, hit: late('long'), n: count(late('long')) },
-          { key: 'ack', name: '긴 입력 순번 안내', limit: '1초 안', value: `P95 ${sec(Q.pq(acks, 0.95), 2)} · 가장 늦은 ${sec(Q.stat(acks, 'max'), 2)}`, hit: ack, n: count(ack) },
+          { key: 'ack', name: '긴 입력 순번 안내', limit: `${Q.slo.qas1.ackMs / 1000}초 안`, value: `P95 ${sec(Q.pq(acks, 0.95), 2)} · 가장 늦은 ${sec(Q.stat(acks, 'max'), 2)}`, hit: ack, n: count(ack) },
           { key: 'failed', name: '실패한 요청', limit: '없어야 함', value: '', hit: failed, n: count(failed) },
         ],
         total: `기한을 넘겼거나 실패한 요청 ${s.over}건 / ${s.judged}건 = ${s.overPct.toFixed(2)}%`,

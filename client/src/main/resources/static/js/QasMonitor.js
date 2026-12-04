@@ -168,7 +168,7 @@ class QasMonitor {
         + row('긴 입력 P95', `${s.long}건`, v(s.longP95, (x) => sec(x)), '3초 안', s.longP95 > slo.qas2.ttftMs)
       : row('짧은 질문', '가장 늦은 첫 토큰', v(s.shortMax, (x) => sec(x, 1)), '30초 안', s.shortMax > slo.qas1.shortMs)
         + row('긴 입력', '가장 늦은 첫 토큰', v(s.longMax, (x) => sec(x, 1)), '180초 안', s.longMax > slo.qas1.longMs)
-        + row('긴 입력 순번 안내', 'P95 · 서버에서 잰 값', v(s.ackLongP95, (x) => sec(x)), '1초 안', s.ackLongP95 > slo.qas1.ackMs);
+        + row('긴 입력 순번 안내', 'P95 · 서버에서 잰 값', v(s.ackLongP95, (x) => sec(x)), `${slo.qas1.ackMs / 1000}초 안`, s.ackLongP95 > slo.qas1.ackMs);
     const pct = s.n ? (s.received / s.n) * 100 : 0;
     this.$('crit').innerHTML = rows
       + `<div class="prog"><span>첫 토큰을 받은 요청</span><b>${s.received} / ${s.n}</b><u><i style="width:${pct.toFixed(1)}%"></i></u>${s.failed ? `<em class="bad">실패 ${s.failed}건</em>` : ''}</div>`;

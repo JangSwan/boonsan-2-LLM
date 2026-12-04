@@ -47,7 +47,7 @@ public class LoadTest {
 
     // ---- 보고서 기준값 (QAS1·QAS2) ----
     static final long SHORT_FIRST_TOKEN_LIMIT_MS = 30_000;
-    static final long LONG_POSITION_LIMIT_MS = 1_000;
+    static final long LONG_POSITION_LIMIT_MS = 1_500;   // 12/4 팀 결정으로 1초 → 1.5초 (docs/design.md QAS 1)
     static final long LONG_FIRST_TOKEN_LIMIT_MS = 180_000;
     static final double QAS1_ERROR_RATE_LIMIT = 0.001;
     static final long QAS2_P95_LIMIT_MS = 3_000;
@@ -96,7 +96,7 @@ public class LoadTest {
             }
             boolean guided = (positionMs >= 0 && positionMs <= LONG_POSITION_LIMIT_MS)
                     || (firstTokenMs >= 0 && firstTokenMs <= LONG_POSITION_LIMIT_MS);
-            if (!guided) return "long-position>1s";
+            if (!guided) return "long-position>1.5s";
             if (firstTokenMs < 0 || firstTokenMs > LONG_FIRST_TOKEN_LIMIT_MS) return "long-ttft>180s";
             return null;
         }
@@ -414,21 +414,31 @@ public class LoadTest {
         double rate = rs.isEmpty() ? 1 : (double) errors / rs.size();
         boolean pass = rate <= QAS1_ERROR_RATE_LIMIT;
 
+        List<Result> shorts = rs.stream().filter(r -> r.kind == Kind.SHORT).toList();
+        List<Result> longs = rs.stream().filter(r -> r.kind.isLong()).toList();
+        List<Long> longPos = longs.stream().filter(r -> r.positionMs >= 0).map(r -> r.positionMs).toList();
+        int overShort = reasons.getOrDefault("short-ttft>30s", 0), overLong = reasons.getOrDefault("long-ttft>180s", 0);
+        int overPos = reasons.getOrDefault("long-position>1.5s", 0), failures = errors - overShort - overLong - overPos;
+
+        // 결과 표: 기준마다 합격선, 측정값, 넘긴 요청 수. 맨 아래가 판정이다
         System.out.println();
-        System.out.println("===== QAS1 폭주 결과 =====");
-        System.out.printf("요청 %d건 (짧은 %d / 긴 %d), 전체 소요 %.1f초, 최대 동시 연결 %d%n", rs.size(),
-                count(rs, false), count(rs, true), wallMs / 1000.0, maxInFlight.get());
-        printTtft("짧은 질문 첫 토큰", rs.stream().filter(r -> r.kind == Kind.SHORT).toList());
-        printTtft("긴 입력 첫 토큰", rs.stream().filter(r -> r.kind.isLong()).toList());
-        List<Long> longPos = rs.stream().filter(r -> r.kind.isLong() && r.positionMs >= 0).map(r -> r.positionMs).toList();
-        System.out.printf("긴 입력 순번 안내 시간: p95 %s, 최대 %s (기준 1초)%n",
-                fmt(percentile(longPos, 95)), fmt(longPos.isEmpty() ? -1 : Collections.max(longPos)));
-        System.out.printf("에러 %d건 / %d건 = %.2f%% (기준 0.1%% 이하)%n", errors, rs.size(), rate * 100);
+        rule('=');
+        System.out.printf(" QAS 1 폭주    요청 %d건 (짧은 질문 %d · 긴 입력 %d) · 전체 %.1f초 · 최대 동시 연결 %d%n", rs.size(),
+                shorts.size(), longs.size(), wallMs / 1000.0, maxInFlight.get());
+        rule('-');
+        row("기준", "합격선", "가장 늦은 값", "P95", "넘긴 요청");
+        row("짧은 질문 첫 토큰", "30초 안", sec(max(ttfts(shorts))), sec(percentile(ttfts(shorts), 95)), mark(overShort));
+        row("긴 입력 첫 토큰", "180초 안", sec(max(ttfts(longs))), sec(percentile(ttfts(longs), 95)), mark(overLong));
+        row("긴 입력 순번 안내", "1.5초 안", sec(max(longPos)), sec(percentile(longPos, 95)), mark(overPos));
+        row("실패한 요청", "없어야 함", "", "", mark(failures));
+        rule('-');
+        System.out.printf(" 넘겼거나 실패한 요청  %d건 / %d건 = %.2f%%   (기준 0.1%% 이하)%n", errors, rs.size(), rate * 100);
+        System.out.println(" 판정  " + color(pass ? "PASS" : "FAIL", pass));
+        rule('=');
         reasons.forEach((k, v) -> System.out.printf("  - %s: %d건%n", k, v));
         if (maxOkPos > 0) System.out.printf("30초 안에 첫 토큰을 받은 짧은 질문의 최대 초기 순번: %d%n", maxOkPos);
         if (minMissPos != Integer.MAX_VALUE) System.out.printf("30초를 넘긴 짧은 질문의 최소 초기 순번: %d%n", minMissPos);
         reportAnswers(rs);
-        System.out.println("판정: " + (pass ? "PASS" : "FAIL"));
         return pass;
     }
 
@@ -446,20 +456,72 @@ public class LoadTest {
         long p95WithMissing = percentile(withMissing, 95);
         boolean pass = !rs.isEmpty() && p95WithMissing <= QAS2_P95_LIMIT_MS;
 
-        System.out.println();
-        System.out.println("===== QAS2 첫 응답 속도 결과 =====");
-        System.out.printf("전체 %d건 중 측정 구간 %d건 (워밍업 %d건 제외), 전체 소요 %.1f초, 최대 동시 연결 %d%n",
-                all.size(), rs.size(), all.size() - rs.size(), wallMs / 1000.0, maxInFlight.get());
-        System.out.printf("측정 구간 처리량: %.2f건/초%n", rs.size() / Math.max(1.0, durationSec));
-        printTtft("전체 첫 토큰", rs);
-        printTtft("짧은 질문 첫 토큰", rs.stream().filter(r -> r.kind == Kind.SHORT).toList());
-        printTtft("긴 입력 첫 토큰", rs.stream().filter(r -> r.kind.isLong()).toList());
         long within = ttft.stream().filter(v -> v <= QAS2_P95_LIMIT_MS).count();
-        System.out.printf("3초 이내 첫 토큰 비율: %.1f%% (기준 95%% 이상), 첫 토큰 없음 %d건%n",
-                rs.isEmpty() ? 0 : within * 100.0 / rs.size(), missing);
+        double withinPct = rs.isEmpty() ? 0 : within * 100.0 / rs.size();
+        List<Result> shorts = rs.stream().filter(r -> r.kind == Kind.SHORT).toList();
+        List<Result> longs = rs.stream().filter(r -> r.kind.isLong()).toList();
+
+        System.out.println();
+        rule('=');
+        System.out.printf(" QAS 2 평시    측정 %d건 (전체 %d건 중 워밍업 %d건 제외) · 전체 %.1f초 · 처리량 %.2f건/초 · 최대 동시 연결 %d%n",
+                rs.size(), all.size(), all.size() - rs.size(), wallMs / 1000.0, rs.size() / Math.max(1.0, durationSec), maxInFlight.get());
+        rule('-');
+        row("첫 토큰", "요청", "P50", "P95", "가장 늦은 값");
+        for (Object[] g : new Object[][] {{"전체", rs}, {"짧은 질문", shorts}, {"긴 입력", longs}}) {
+            @SuppressWarnings("unchecked") List<Result> list = (List<Result>) g[1];
+            List<Long> v = ttfts(list);
+            row((String) g[0], list.size() + "건", sec(percentile(v, 50)), sec(percentile(v, 95)), sec(max(v)));
+        }
+        rule('-');
+        System.out.printf(" 3초 안에 답이 시작된 요청  %d건 / %d건 = %.1f%%   (기준 95%% 이상) · 첫 토큰 없음 %d건%n", within, rs.size(), withinPct, missing);
+        System.out.println(" 판정  " + color(pass ? "PASS" : "FAIL", pass));
+        rule('=');
         reportAnswers(all);
-        System.out.println("판정: " + (pass ? "PASS" : "FAIL"));
         return pass;
+    }
+
+    // ---------- 결과 표 그리기 ----------
+    static final int[] COLS = {22, 12, 14, 12, 12};
+
+    /** 한글은 터미널에서 두 칸을 차지하므로 칸 수를 세어 맞춘다. */
+    static int width(String s) {
+        int w = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            w += (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xFF00 && c <= 0xFFEF) ? 2 : 1;
+        }
+        return w;
+    }
+
+    static String pad(String s, int cols, boolean right) {
+        // 색 코드는 칸 수에 넣지 않는다
+        String fill = " ".repeat(Math.max(0, cols - width(s.replaceAll("\u001B\\[[0-9;]*m", ""))));
+        return right ? fill + s : s + fill;
+    }
+
+    static void row(String... cells) {
+        StringBuilder sb = new StringBuilder(" ");
+        for (int i = 0; i < cells.length; i++) sb.append(pad(cells[i], COLS[i], i > 0)).append(i < cells.length - 1 ? "  " : "");
+        System.out.println(sb);
+    }
+
+    static void rule(char c) { System.out.println(String.valueOf(c).repeat(84)); }
+
+    static long max(List<Long> v) { return v.isEmpty() ? -1 : Collections.max(v); }
+
+    static String sec(long ms) {
+        if (ms < 0) return "-";
+        if (ms == Long.MAX_VALUE) return "없음";
+        return String.format(Locale.ROOT, ms < 10_000 ? "%.2f초" : "%.1f초", ms / 1000.0);
+    }
+
+    /** 넘긴 요청 수: 0건이 아니면 붉게. */
+    static String mark(int n) { return n == 0 ? "0건" : color(n + "건", false); }
+
+    /** 터미널에 직접 출력할 때만 색을 쓴다 (파일로 돌리면 색 코드를 넣지 않는다). */
+    static String color(String text, boolean good) {
+        if (System.console() == null || System.getenv("NO_COLOR") != null) return text;
+        return (good ? "\u001B[1;32m" : "\u001B[1;31m") + text + "\u001B[0m";
     }
 
     void printTtft(String label, List<Result> rs) {
