@@ -179,7 +179,7 @@ class QasMonitor {
     const pending = !n || (qas2 && !official && !s.judged);
     this.$('verdict').innerHTML = `<span class="src${official ? '' : ' temp'}">${official ? '공식 판정' : '잠정'}</span>
       <span class="lab">${qas2 ? '3초 안에 답이 시작된 요청' : '기한을 넘겼거나 실패한 요청'}</span>
-      <div class="vd"><b class="hero${!pending && c.pct.toFixed(c.pctDigits).length > 3 ? ' wide' : ''} ${pending || !official ? 'none' : c.pass ? 'good' : 'bad'}">${pending ? '—' : c.pct.toFixed(c.pctDigits) + '<i>%</i>'}</b>
+      <div class="vd"><b class="hero${!pending && c.pct.toFixed(c.pctDigits).length > 3 ? ' wide' : ''} ${pending || (!official && !qas2) ? 'none' : c.pass ? 'good' : 'bad'}">${pending ? '—' : c.pct.toFixed(c.pctDigits) + '<i>%</i>'}</b>
         ${official ? `<b class="word ${c.pass ? 'good' : 'bad'}">${c.pass ? '합격' : '불합격'}</b>` : ''}</div>
       <span class="sub">${c.total} · ${c.limit}${qas2 ? ` · 워밍업 ${official ? run.official.warmupSec : s.warmupSec}초 제외` : ''}</span>`;
     const rows = c.rows.map((r) => `<div class="r"><i class="dot ${!n ? '' : r.n && !r.sum ? 'bad' : 'good'}"></i>
