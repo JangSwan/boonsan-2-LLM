@@ -2,10 +2,12 @@
  * 답변 월 (시연 도구, EA 화면 아님): 타일마다 서로 다른 질문을 보내고, 순번 안내 → 첫 토큰 → 답변이
  * 동시에 흘러나오는 모습을 보여 준다. 답이 끝나면 잠시 뒤 다음 질문을 보낸다. 업무 판단은 하지 않는다.
  *
- * 두 가지로 돈다.
- * - 보기: 서버에 아무것도 보내지 않는다. 부하 생성기(scripts/loadtest)가 측정하면서 결과 폴더에 1초마다 적는
- *   loadtest-live.json(진행 중인 요청 24건의 지금까지 받은 답)을 읽어 타일에 보여 준다. 측정 중인 바로 그 요청들이다.
- * - 직접 보내기: 타일마다 이 화면이 직접 질문을 보낸다. 부하 생성기와 같이 켜면 요청이 더 얹혀 측정이 흔들린다.
+ * 세 가지로 돈다.
+ * - 시작(화면의 단추, 기본): 서버에 아무것도 보내지 않는 연출이다. WallShow.js에 넣어 둔 질문과 답을 타일마다 흘려 보여 준다.
+ *   부하 생성기로 측정하는 동안 측정에 영향을 주지 않고 답이 동시에 흘러나오는 모습을 보이려는 것이다.
+ *   측정값처럼 보일 숫자(첫 토큰 시간, 요청 ID)는 지어내지 않고 비워 둔다.
+ * - 보기(wall.html?watch): 부하 생성기가 결과 폴더에 적는 loadtest-live.json(진행 중인 요청 24건)을 읽어 보여 준다. 서버에 보내지 않는다.
+ * - 직접 보내기(wall.html?start): 타일마다 이 화면이 직접 질문을 보낸다. 부하 생성기와 같이 켜면 측정이 흔들린다.
  */
 const WALL_QUESTIONS = [
   '대한민국의 수도는 어디이고, 그 도시의 특징을 두 문장으로 알려줘.',
@@ -179,6 +181,60 @@ class ViewTile {
   }
 }
 
+/** 연출 타일: 넣어 둔 질문과 답을 접수 → 대기 → 생성 중 → 완료 순서로 흘려 보여 준다. 서버에 연결하지 않는다. */
+class ShowTile {
+  constructor(wall, index) {
+    this.wall = wall;
+    this.index = index;
+    this.el = document.createElement('article');
+    this.el.className = 'tile';
+    this.el.innerHTML = '<header><b class="q"></b><span class="st"></span></header><div class="a"></div><footer class="m"></footer>';
+    this.q = this.el.querySelector('.q');
+    this.st = this.el.querySelector('.st');
+    this.a = this.el.querySelector('.a');
+    this.m = this.el.querySelector('.m');
+    this.round = 0;
+  }
+
+  async run() {
+    const list = window.WALL_SHOW || [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)), on = () => this.wall.showing && this.live;
+    this.live = true;
+    while (on() && list.length) {
+      const [question, answer] = list[(this.index * 7 + this.round++ * 11) % list.length];
+      this.q.textContent = question;
+      this.a.textContent = '';
+      this.m.textContent = `#${this.index + 1}`;
+      this.el.dataset.kind = 'pending';
+      this.st.textContent = '접수 중';
+      this.wall.change('running', +1);
+      await sleep(250 + Math.random() * 350);
+      if (on() && Math.random() < 0.35) {
+        for (let n = 1 + Math.floor(Math.random() * 4); n >= 1 && on(); n--) { this.st.textContent = `대기 ${n}번째`; await sleep(260 + Math.random() * 300); }
+      }
+      if (!on()) { this.wall.change('running', -1); return; }
+      this.el.dataset.kind = 'streaming';
+      this.st.textContent = '생성 중';
+      let tokens = 0;
+      for (let i = 0; i < answer.length && on();) {
+        const n = 1 + Math.floor(Math.random() * 3);
+        this.a.textContent += answer.slice(i, i + n);
+        i += n; tokens++;
+        this.a.scrollTop = this.a.scrollHeight;
+        this.m.textContent = `#${this.index + 1} · 토큰 ${tokens}`;
+        await sleep(28 + Math.random() * 42);
+      }
+      this.wall.change('running', -1);
+      if (!on()) return;
+      this.el.dataset.kind = 'done';
+      this.st.textContent = '완료';
+      this.wall.change('done', +1);
+      await sleep(1600 + Math.random() * 1800);
+    }
+  }
+
+  end() { this.live = false; }
+}
+
 class AnswerWall {
   constructor(root) {
     this.root = root;
@@ -193,6 +249,26 @@ class AnswerWall {
     this.stopButton.addEventListener('click', () => this.stop());
     this.watchButton = root.querySelector('#watch');
     this.watchButton.addEventListener('click', () => this.watch());
+    this.showButton = root.querySelector('#show');
+    this.showButton.addEventListener('click', () => this.show());
+  }
+
+  // ---------- 연출: 넣어 둔 질문과 답을 흘려 보여 준다 (서버에 보내지 않는다) ----------
+  show() {
+    const n = Number(this.root.querySelector('#tiles').value) || 24;
+    this.grid.innerHTML = '';
+    this.counts = { running: 0, done: 0, failed: 0 };
+    this.firsts = [];
+    this.render();
+    this.showing = true;
+    this.showButton.hidden = true;
+    this.stopButton.hidden = false;
+    this.root.querySelectorAll('[data-measured]').forEach((e) => { e.hidden = true; });   // 첫 토큰 시간은 지어내지 않는다
+    this.tiles = Array.from({ length: n }, (_, i) => new ShowTile(this, i));
+    this.tiles.forEach((t, i) => {
+      this.grid.appendChild(t.el);
+      setTimeout(() => { if (this.showing) t.run(); }, i * 130);
+    });
   }
 
   // ---------- 보기: 부하 생성기가 보낸 요청을 본다 (서버에 보내지 않는다) ----------
@@ -202,9 +278,9 @@ class AnswerWall {
     this.viewTiles = Array.from({ length: n }, (_, i) => new ViewTile(i));
     this.viewTiles.forEach((t) => this.grid.appendChild(t.el));
     this.watching = true;
-    this.startButton.hidden = true;
-    this.watchButton.hidden = true;
+    this.showButton.hidden = true;
     this.stopButton.hidden = false;
+    this.root.querySelectorAll('[data-measured]').forEach((e) => { e.hidden = false; });
     this.lastUpdatedAt = 0;
     this.staleTicks = 0;
     const poll = async () => {
@@ -301,9 +377,9 @@ class AnswerWall {
     this.firsts = [];
     this.render();
     this.running = true;
-    this.startButton.hidden = true;
-    this.watchButton.hidden = true;
+    this.showButton.hidden = true;
     this.stopButton.hidden = false;
+    this.root.querySelectorAll('[data-measured]').forEach((e) => { e.hidden = false; });
     this.tiles = Array.from({ length: n }, (_, i) => new AnswerTile(this, i, urls[Math.floor(i / 6) % urls.length]));
     this.tiles.forEach((t, i) => {
       this.grid.appendChild(t.el);
@@ -314,9 +390,11 @@ class AnswerWall {
   stop() {
     this.running = false;
     this.watching = false;
+    this.showing = false;
     clearTimeout(this.pollTimer);
-    this.watchButton.hidden = false;
+    this.showButton.hidden = false;
     this.stopButton.hidden = true;
+    this.counts.running = 0;
     (this.tiles || []).forEach((t) => t.end('멈춤', 'stopped'));
   }
 
@@ -359,4 +437,5 @@ window.addEventListener('DOMContentLoaded', () => {
   if (p.has('long')) wall.mixLong.checked = true;
   if (p.has('start')) wall.start();
   else if (p.has('watch')) wall.watch();
+  else if (!p.has('idle')) wall.show();   // 그냥 열면 연출을 바로 시작한다 (멈춘 채로 열기: wall.html?idle)
 });

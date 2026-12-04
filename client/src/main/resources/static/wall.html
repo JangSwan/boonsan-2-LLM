@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/app.css">
   <script src="js/config.js"></script>
   <script src="js/SseClient.js"></script>
+  <script src="js/WallShow.js"></script>
   <script src="js/AnswerWall.js"></script>
 </head>
 <body>
@@ -20,22 +21,22 @@
   </nav>
 </header>
 <!-- 시연 도구: 여러 질문의 답이 동시에 흘러나오는 모습을 보여 준다. EA 화면이 아니며 업무 판단을 하지 않는다.
-     보기 = 부하 생성기가 보낸 요청을 본다(서버에 보내지 않음). 화면에는 보기만 둔다.
-     직접 보내기(이 화면이 질문을 보냄)는 단추 없이 주소로만 연다: wall.html?start&tiles=24 -->
+     그냥 열면 연출(넣어 둔 질문과 답, 서버에 보내지 않음)이 바로 시작된다. 부하 생성기 요청 보기: wall.html?watch · 직접 보내기: wall.html?start -->
 <div class="wall-bar">
   <label>타일 <select id="tiles">
     <option>6</option><option>12</option><option>18</option><option selected>24</option>
   </select></label>
   <label hidden><input type="checkbox" id="mix-long"> 긴 입력 20% 섞기</label>
-  <button type="button" id="watch" class="primary" title="부하 생성기가 보낸 요청을 본다. 서버에 보내지 않는다">보기</button>
+  <button type="button" id="show" class="primary">시작</button>
+  <button type="button" id="watch" hidden>보기</button>
   <button type="button" id="start" hidden>직접 보내기</button>
   <button type="button" id="stop" hidden>멈춤</button>
   <span class="spacer"></span>
   <span class="wall-stat">진행 <b id="s-running">0</b></span>
   <span class="wall-stat">완료 <b id="s-done">0</b></span>
-  <span class="wall-stat">실패 <b id="s-failed">0</b></span>
-  <span class="wall-stat">첫 토큰 평균 <b id="s-avg">–</b></span>
-  <span class="wall-stat">최대 <b id="s-max">–</b></span>
+  <span class="wall-stat" data-measured>실패 <b id="s-failed">0</b></span>
+  <span class="wall-stat" data-measured>첫 토큰 평균 <b id="s-avg">–</b></span>
+  <span class="wall-stat" data-measured>최대 <b id="s-max">–</b></span>
 </div>
 <p class="wall-note muted" hidden></p>
 <div id="wall" class="wall"></div>
