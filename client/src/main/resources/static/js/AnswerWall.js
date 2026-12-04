@@ -229,12 +229,11 @@ class AnswerWall {
 
   onLive(live) {
     const $ = (id) => this.root.querySelector(id);
-    if (!live) { this.note('부하 생성기의 기록이 아직 없다. 부하를 걸면 여기에 보인다. 이 화면은 서버에 요청을 보내지 않는다.'); return; }
+    if (!live) return;
     // 파일이 더 바뀌지 않으면 부하 생성기가 끝났거나 멈춘 것이다
     this.staleTicks = live.updatedAt === this.lastUpdatedAt ? this.staleTicks + 1 : 0;
     this.lastUpdatedAt = live.updatedAt;
     const idle = !live.running || this.staleTicks >= 4;
-    this.note((idle ? '부하 생성기가 끝났다. 마지막 모습이다. ' : `부하 생성기가 ${live.mode === 'qas2' ? '평시 부하' : '폭주'}를 걸고 있다. `) + '이 화면은 서버에 요청을 보내지 않는다.');
     const bySlot = new Map((live.items || []).map((it) => [it.slot, it]));
     this.viewTiles.forEach((t, i) => t.update(bySlot.get(i)));
     $('#s-running').textContent = idle ? 0 : live.inFlight;
