@@ -20,14 +20,15 @@
   </nav>
 </header>
 <!-- 시연 도구: 여러 질문의 답이 동시에 흘러나오는 모습을 보여 준다. EA 화면이 아니며 업무 판단을 하지 않는다.
-     보기 = 부하 생성기가 보낸 요청을 본다(서버에 보내지 않음). 직접 보내기 = 이 화면이 질문을 보낸다. -->
+     보기 = 부하 생성기가 보낸 요청을 본다(서버에 보내지 않음). 화면에는 보기만 둔다.
+     직접 보내기(이 화면이 질문을 보냄)는 단추 없이 주소로만 연다: wall.html?start&tiles=24 -->
 <div class="wall-bar">
   <label>타일 <select id="tiles">
     <option>6</option><option>12</option><option>18</option><option selected>24</option>
   </select></label>
-  <label><input type="checkbox" id="mix-long"> 긴 입력 20% 섞기</label>
+  <label hidden><input type="checkbox" id="mix-long"> 긴 입력 20% 섞기</label>
   <button type="button" id="watch" class="primary" title="부하 생성기가 보낸 요청을 본다. 서버에 보내지 않는다">보기</button>
-  <button type="button" id="start" title="이 화면이 직접 질문을 보낸다">직접 보내기</button>
+  <button type="button" id="start" hidden>직접 보내기</button>
   <button type="button" id="stop" hidden>멈춤</button>
   <span class="spacer"></span>
   <span class="wall-stat">진행 <b id="s-running">0</b></span>
@@ -36,7 +37,7 @@
   <span class="wall-stat">첫 토큰 평균 <b id="s-avg">–</b></span>
   <span class="wall-stat">최대 <b id="s-max">–</b></span>
 </div>
-<p class="wall-note muted">보기: 부하 생성기가 보내고 있는 요청을 본다(서버에 보내지 않음). 직접 보내기: 이 화면이 타일마다 질문을 보낸다. 부하 생성기와 같이 켜면 측정이 흔들린다.</p>
+<p class="wall-note muted" hidden></p>
 <div id="wall" class="wall"></div>
 </body>
 </html>

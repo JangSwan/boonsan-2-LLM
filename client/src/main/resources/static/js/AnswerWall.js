@@ -198,7 +198,6 @@ class AnswerWall {
   // ---------- 보기: 부하 생성기가 보낸 요청을 본다 (서버에 보내지 않는다) ----------
   watch() {
     const n = Number(this.root.querySelector('#tiles').value) || 24;
-    this.note('부하 생성기가 보내고 있는 요청을 본다. 이 화면은 서버에 요청을 보내지 않는다.');
     this.grid.innerHTML = '';
     this.viewTiles = Array.from({ length: n }, (_, i) => new ViewTile(i));
     this.viewTiles.forEach((t) => this.grid.appendChild(t.el));
@@ -316,7 +315,6 @@ class AnswerWall {
     this.running = false;
     this.watching = false;
     clearTimeout(this.pollTimer);
-    this.startButton.hidden = false;
     this.watchButton.hidden = false;
     this.stopButton.hidden = true;
     (this.tiles || []).forEach((t) => t.end('멈춤', 'stopped'));
