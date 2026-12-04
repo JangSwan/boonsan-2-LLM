@@ -77,8 +77,10 @@ public class LoadTest {
         /** --check: 답변 맨 앞에 쓰라고 한 이 요청의 표식과 덧셈 문제의 정답 */
         String tag;
         int expectedSum = -1;
-        /** --check 또는 --answers일 때만 받은 토큰을 모은다 */
+        /** --check, --answers, 또는 결과 폴더에 진행 중인 답을 남길 때 받은 토큰을 모은다 */
         StringBuilder answer;
+        /** 답변 월(보기)에 보일 한 줄: 표식과 덧셈 문제, 없으면 종류 */
+        String label = "";
 
         Result(int index, Kind kind, int inputTokens) {
             this.index = index;
@@ -223,6 +225,7 @@ public class LoadTest {
             }
             startNanos = System.nanoTime();
         startedAtMs = System.currentTimeMillis();
+            startLive("qas1");
             gate.countDown();
             progressUntil(done, requests, Long.MAX_VALUE);  // 요청마다 timeout-sec로 끊기므로 전체도 그 안에 끝난다
         }
@@ -240,6 +243,7 @@ public class LoadTest {
         CountDownLatch done = new CountDownLatch(concurrency);
         startNanos = System.nanoTime();
         startedAtMs = System.currentTimeMillis();
+        startLive("qas2");
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int c = 0; c < concurrency; c++) {
                 final int lane = c;
@@ -344,7 +348,9 @@ public class LoadTest {
                         if (r.firstTokenMs < 0) r.firstTokenMs = t;
                         if (r.answer != null) {
                             Matcher tm = TOKEN.matcher(data);
-                            if (tm.find()) r.answer.append(unescape(tm.group(1)));
+                            if (tm.find()) {
+                                synchronized (r.answer) { r.answer.append(unescape(tm.group(1))); }
+                            }
                         }
                         if (data.contains("\"isLast\":true")) {
                             r.doneMs = t;
@@ -639,7 +645,83 @@ public class LoadTest {
      * 판정과 요청별 기록을 결과 폴더에 남긴다 (loadtest-latest.json, loadtest-latest.csv). QAS 화면이 시험이 끝나면 이 파일을 읽어
      * 터미널과 같은 판정을 보여 준다. 폴더를 못 쓰면 화면만 서버 기준으로 남고 시험 결과에는 영향이 없다.
      */
+    // ---------- 진행 중인 답 남기기 (답변 월의 "보기"가 읽는다) ----------
+    static final int LIVE_SLOTS = 24;
+    final Result[] liveSlots = new Result[LIVE_SLOTS];
+    final int[] liveDoneTicks = new int[LIVE_SLOTS];
+    volatile String liveMode;
+    volatile ScheduledFuture<?> liveTask;
+
+    boolean liveOn() { return !"none".equals(resultsDir); }
+
+    /** 1초마다 진행 중인 요청 가운데 24건의 지금까지 받은 답을 결과 폴더의 loadtest-live.json에 적는다. 서버에는 아무것도 더 보내지 않는다. */
+    void startLive(String mode) {
+        if (!liveOn()) return;
+        liveMode = mode;
+        liveTask = watchdog.scheduleAtFixedRate(() -> writeLive(true), 300, 1000, TimeUnit.MILLISECONDS);
+    }
+
+    void stopLive() {
+        ScheduledFuture<?> task = liveTask;
+        if (task == null) return;
+        task.cancel(false);
+        liveTask = null;
+        writeLive(false);
+    }
+
+    synchronized void writeLive(boolean running) {
+        try {
+            // 끝난 지 2초가 지난 칸은 진행 중인 다른 요청으로 바꾼다 (아직 첫 토큰 전인 요청부터)
+            java.util.Set<Result> watched = new java.util.HashSet<>();
+            for (Result r : liveSlots) if (r != null) watched.add(r);
+            List<Result> fresh = new ArrayList<>();
+            for (Result r : active.keySet()) if (!watched.contains(r)) fresh.add(r);
+            fresh.sort((x, y) -> x.firstTokenMs != y.firstTokenMs ? Long.compare(x.firstTokenMs, y.firstTokenMs) : Integer.compare(x.index, y.index));
+            int next = 0;
+            for (int i = 0; i < LIVE_SLOTS; i++) {
+                Result r = liveSlots[i];
+                boolean ended = r != null && !active.containsKey(r);
+                liveDoneTicks[i] = ended ? liveDoneTicks[i] + 1 : 0;
+                if ((r == null || liveDoneTicks[i] >= 2) && next < fresh.size()) {
+                    liveSlots[i] = fresh.get(next++);
+                    liveDoneTicks[i] = 0;
+                }
+            }
+            List<Result> finished = new ArrayList<>(results);
+            List<Long> firsts = ttfts(finished);
+            long failed = finished.stream().filter(r -> r.failed || r.httpStatus != 200 || r.doneMs < 0).count();
+            StringBuilder sb = new StringBuilder(32_768);
+            sb.append(String.format(Locale.ROOT, "{\"updatedAt\":%d,\"startedAt\":%d,\"mode\":\"%s\",\"running\":%b,\"inFlight\":%d,\"finished\":%d,\"failed\":%d,\"firstAvgMs\":%d,\"firstMaxMs\":%d,\"items\":[",
+                    System.currentTimeMillis(), startedAtMs, liveMode, running, inFlight.get(), finished.size(), failed,
+                    firsts.isEmpty() ? -1 : Math.round(firsts.stream().mapToLong(Long::longValue).average().orElse(0)), firsts.isEmpty() ? -1 : max(firsts)));
+            boolean first = true;
+            for (int i = 0; i < LIVE_SLOTS; i++) {
+                Result r = liveSlots[i];
+                if (r == null) continue;
+                String answer = "";
+                if (r.answer != null) {
+                    synchronized (r.answer) { answer = r.answer.toString(); }
+                }
+                boolean ended = !active.containsKey(r);
+                String state = !ended ? (r.firstTokenMs >= 0 ? "streaming" : "waiting") : (r.doneMs >= 0 && !r.failed ? "done" : "failed");
+                sb.append(first ? "" : ",").append(String.format(Locale.ROOT,
+                        "{\"slot\":%d,\"index\":%d,\"kind\":\"%s\",\"inputTokens\":%d,\"label\":%s,\"state\":\"%s\",\"position\":%d,\"firstTokenMs\":%d,\"answer\":%s}",
+                        i, r.index, r.kind.label(), r.inputTokens, quote(r.label), state, r.initialPosition, r.firstTokenMs, quote(answer)));
+                first = false;
+            }
+            sb.append("]}\n");
+            Path dir = Path.of(resultsDir);
+            Files.createDirectories(dir);
+            Path tmp = dir.resolve("loadtest-live.json.tmp");
+            Files.writeString(tmp, sb, StandardCharsets.UTF_8);
+            Files.move(tmp, dir.resolve("loadtest-live.json"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            // 보기용 파일이라 못 적어도 측정은 그대로 한다
+        }
+    }
+
     void publish(String qas, List<Result> rs, boolean pass, String numbers) {
+        stopLive();
         if ("none".equals(resultsDir)) return;
         try {
             Path dir = Path.of(resultsDir);
@@ -666,7 +748,7 @@ public class LoadTest {
     String text(Result r, Random rnd) {
         Kind kind = r.kind;
         int tokens = r.inputTokens;
-        if (check || answersFile != null || showAnswers) r.answer = new StringBuilder();
+        if (check || answersFile != null || showAnswers || liveOn()) r.answer = new StringBuilder();
         int chars = tokens * charsPerToken;
         StringBuilder sb = new StringBuilder(chars + 64);
         switch (kind) {
@@ -695,6 +777,7 @@ public class LoadTest {
             int b = between(rnd, 10, 99);
             r.tag = "[Q" + r.index + "]";
             r.expectedSum = a + b;
+            r.label = r.tag + " " + a + " + " + b + " = ?";
             sb.append(" Finally, start your reply with the tag ").append(r.tag)
                     .append(" exactly, then answer this first: what is ").append(a).append(" + ").append(b).append("?");
         }

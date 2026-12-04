@@ -1,6 +1,11 @@
 /**
  * 답변 월 (시연 도구, EA 화면 아님): 타일마다 서로 다른 질문을 보내고, 순번 안내 → 첫 토큰 → 답변이
  * 동시에 흘러나오는 모습을 보여 준다. 답이 끝나면 잠시 뒤 다음 질문을 보낸다. 업무 판단은 하지 않는다.
+ *
+ * 두 가지로 돈다.
+ * - 보기: 서버에 아무것도 보내지 않는다. 부하 생성기(scripts/loadtest)가 측정하면서 결과 폴더에 1초마다 적는
+ *   loadtest-live.json(진행 중인 요청 24건의 지금까지 받은 답)을 읽어 타일에 보여 준다. 측정 중인 바로 그 요청들이다.
+ * - 직접 보내기: 타일마다 이 화면이 직접 질문을 보낸다. 부하 생성기와 같이 켜면 요청이 더 얹혀 측정이 흔들린다.
  */
 const WALL_QUESTIONS = [
   '대한민국의 수도는 어디이고, 그 도시의 특징을 두 문장으로 알려줘.',
@@ -129,6 +134,51 @@ class AnswerTile {
   }
 }
 
+/** 보기 타일: 부하 생성기가 적어 준 요청 한 건의 상태를 그대로 보여 준다. 글자는 1초 사이에 이어서 나오게 풀어 쓴다. */
+class ViewTile {
+  constructor(index) {
+    this.index = index;
+    this.el = document.createElement('article');
+    this.el.className = 'tile';
+    this.el.innerHTML = '<header><b class="q"></b><span class="st"></span></header><div class="a"></div><footer class="m"></footer>';
+    this.q = this.el.querySelector('.q');
+    this.st = this.el.querySelector('.st');
+    this.a = this.el.querySelector('.a');
+    this.m = this.el.querySelector('.m');
+    this.key = null;
+    this.target = '';
+    this.shown = 0;
+    this.el.dataset.kind = 'pending';
+    this.st.textContent = '빈 칸';
+  }
+
+  /** 1초마다 새 상태를 받는다. */
+  update(item) {
+    if (!item) return;
+    if (item.index !== this.key) {
+      this.key = item.index; this.target = ''; this.shown = 0; this.a.textContent = '';
+      const kind = item.kind === 'short' ? '짧은 질문' : '긴 입력';
+      this.q.textContent = `${item.label || '#' + item.index} · ${kind} ${item.inputTokens.toLocaleString()}토큰`;
+    }
+    this.target = item.answer || '';
+    this.state = item.state;
+    this.el.dataset.kind = { waiting: 'pending', streaming: 'streaming', done: 'done', failed: 'failed' }[item.state] || 'pending';
+    this.st.textContent = item.state === 'waiting' ? (item.position > 0 ? `대기 ${item.position}번째` : '접수 중')
+      : item.state === 'streaming' ? '생성 중' : item.state === 'done' ? '완료' : '실패';
+    const first = item.firstTokenMs >= 0 ? `${(item.firstTokenMs / 1000).toFixed(2)}초` : '–';
+    this.m.textContent = `#${this.index + 1} · 부하 생성기 요청 ${item.index} · 첫 토큰 ${first}`;
+  }
+
+  /** 화면을 그릴 때마다 조금씩 더 보인다 (받은 글자를 약 1초에 걸쳐 따라잡는다). */
+  tick(dt) {
+    if (this.shown >= this.target.length) return;
+    const left = this.target.length - this.shown;
+    this.shown = Math.min(this.target.length, this.shown + Math.max(1, Math.ceil(left * Math.min(1, dt / 900))));
+    this.a.textContent = this.target.slice(0, this.shown);
+    this.a.scrollTop = this.a.scrollHeight;
+  }
+}
+
 class AnswerWall {
   constructor(root) {
     this.root = root;
@@ -141,7 +191,58 @@ class AnswerWall {
     this.running = false;
     this.startButton.addEventListener('click', () => this.start());
     this.stopButton.addEventListener('click', () => this.stop());
+    this.watchButton = root.querySelector('#watch');
+    this.watchButton.addEventListener('click', () => this.watch());
   }
+
+  // ---------- 보기: 부하 생성기가 보낸 요청을 본다 (서버에 보내지 않는다) ----------
+  watch() {
+    const n = Number(this.root.querySelector('#tiles').value) || 24;
+    this.grid.innerHTML = '';
+    this.viewTiles = Array.from({ length: n }, (_, i) => new ViewTile(i));
+    this.viewTiles.forEach((t) => this.grid.appendChild(t.el));
+    this.watching = true;
+    this.startButton.hidden = true;
+    this.watchButton.hidden = true;
+    this.stopButton.hidden = false;
+    this.lastUpdatedAt = 0;
+    this.staleTicks = 0;
+    const poll = async () => {
+      if (!this.watching) return;
+      try {
+        const res = await fetch('loadtest-live.json?t=' + Date.now(), { cache: 'no-store' });
+        if (res.ok) this.onLive(await res.json()); else this.onLive(null);
+      } catch (_) { this.onLive(null); }
+      if (this.watching) this.pollTimer = setTimeout(poll, 1000);
+    };
+    poll();
+    let last = performance.now();
+    const frame = (now) => {
+      if (!this.watching) return;
+      const dt = now - last; last = now;
+      this.viewTiles.forEach((t) => t.tick(dt));
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  onLive(live) {
+    const $ = (id) => this.root.querySelector(id);
+    if (!live) return;
+    // 파일이 더 바뀌지 않으면 부하 생성기가 끝났거나 멈춘 것이다
+    this.staleTicks = live.updatedAt === this.lastUpdatedAt ? this.staleTicks + 1 : 0;
+    this.lastUpdatedAt = live.updatedAt;
+    const idle = !live.running || this.staleTicks >= 4;
+    const bySlot = new Map((live.items || []).map((it) => [it.slot, it]));
+    this.viewTiles.forEach((t, i) => t.update(bySlot.get(i)));
+    $('#s-running').textContent = idle ? 0 : live.inFlight;
+    $('#s-done').textContent = Math.max(0, live.finished - live.failed);
+    $('#s-failed').textContent = live.failed;
+    $('#s-avg').textContent = live.firstAvgMs >= 0 ? `${(live.firstAvgMs / 1000).toFixed(2)}초` : '–';
+    $('#s-max').textContent = live.firstMaxMs >= 0 ? `${(live.firstMaxMs / 1000).toFixed(2)}초` : '–';
+  }
+
+  note(text) { this.root.querySelector('.wall-note').textContent = text; }
 
   /**
    * 같은 주소로는 브라우저가 동시에 6개까지만 연결하므로, 같은 서버를 가리키는 다른 이름으로 나눠 보낸다.
@@ -201,6 +302,7 @@ class AnswerWall {
     this.render();
     this.running = true;
     this.startButton.hidden = true;
+    this.watchButton.hidden = true;
     this.stopButton.hidden = false;
     this.tiles = Array.from({ length: n }, (_, i) => new AnswerTile(this, i, urls[Math.floor(i / 6) % urls.length]));
     this.tiles.forEach((t, i) => {
@@ -211,7 +313,9 @@ class AnswerWall {
 
   stop() {
     this.running = false;
-    this.startButton.hidden = false;
+    this.watching = false;
+    clearTimeout(this.pollTimer);
+    this.watchButton.hidden = false;
     this.stopButton.hidden = true;
     (this.tiles || []).forEach((t) => t.end('멈춤', 'stopped'));
   }
@@ -244,7 +348,7 @@ class AnswerWall {
 
 window.addEventListener('DOMContentLoaded', () => {
   const wall = new AnswerWall(document);
-  // 시연용 바로 시작: wall.html?start&tiles=24&long (주소 직접 지정: &hosts=이름1,이름2)
+  // 시연용 바로 보기: wall.html?watch&tiles=24 · 직접 보내기로 바로 시작: wall.html?start&tiles=24&long (주소 직접 지정: &hosts=이름1,이름2)
   const p = new URLSearchParams(location.search);
   if (p.has('tiles')) {
     // 닿는 이름이 모자라면 start()가 닿는 이름 수 × 6개로 줄인다
@@ -254,4 +358,5 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   if (p.has('long')) wall.mixLong.checked = true;
   if (p.has('start')) wall.start();
+  else if (p.has('watch')) wall.watch();
 });
