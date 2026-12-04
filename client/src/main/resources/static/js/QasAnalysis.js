@@ -1,7 +1,7 @@
 /**
  * QasAnalysis (화면, boundary): QAS 시험 기록을 직접 들여다보는 분석 화면 (운영자용).
  * 결론을 대신 내리지 않는다. 기록을 고르고, 종류·합격선 초과·통계 기준으로 거르고, 시간축에서 구간을 끌어 선택해
- * 그 구간의 요청을 목록과 구간별 시간으로 본다. 요청 한 건을 고르면 구간별 시각과 서버 로그를 찾는 명령이 나온다.
+ * 그 구간의 요청을 목록과 요소별 시간으로 본다. 맨 위 판정 근거는 QAS 기준마다 합격선·측정값·넘긴 요청 수를 보여 준다. 요청 한 건을 고르면 구간별 시각과 서버 로그를 찾는 명령이 나온다.
  * 기록은 실시간 화면이 저장한 것, 지금 서버에 남아 있는 것, 파일(이 화면의 JSON, 부하 생성기의 CSV)에서 읽는다.
  */
 class QasAnalysis {
@@ -12,7 +12,7 @@ class QasAnalysis {
     this.run = null;
     this.other = null;                 // 비교 대상
     this.imported = [];                // 이번에 파일로 불러온 기록
-    this.f = { kind: 'all', over: false, stat: 'p95' };
+    this.f = { kind: 'all', over: false, stat: 'p95', crit: null };   // crit: 판정 근거에서 고른 기준
     this.sel = null;                   // 시간축에서 고른 구간 [t0, t1] (초)
     this.cursorT = null;
     this.sort = { key: 'total', dir: -1 };
@@ -61,7 +61,7 @@ class QasAnalysis {
   }
 
   async open(id) {
-    this.sel = null; this.picked = null; this.rows = 30;
+    this.sel = null; this.picked = null; this.rows = 30; this.f.crit = null;
     if (id === 'server') {
       const traces = (await this.Q.traces(0)) || [];
       const [m, swap] = await Promise.all([this.Q.metrics(), this.Q.swapStatus()]);
@@ -103,6 +103,8 @@ class QasAnalysis {
     const run = this.run;
     let list = this.byKind(run.traces);
     if (this.f.over) list = list.filter((t) => this.Q.over(t, run.mode, run.endedAt));
+    const crit = this.f.crit && this.Q.criteria(run).rows.find((r) => r.key === this.f.crit);
+    if (crit) list = list.filter(crit.hit);
     if (this.sel) list = list.filter((t) => { const x = this.tOf(t); return x != null && x >= this.sel[0] && x < this.sel[1]; });
     return list;
   }
@@ -129,32 +131,30 @@ class QasAnalysis {
     this.renderDetail();
   }
 
+  /** 판정 근거: 기준마다 합격선, 측정값, 넘긴 요청 수. 줄을 누르면 그 기준을 넘긴 요청만 아래에 남는다. */
   renderSummary() {
-    const Q = this.Q, run = this.run;
-    const col = (r) => {
-      const s = Q.summary(r.traces, r.mode, r.endedAt, r.startedAt, r.warmupSec), st = r.settings || {};
-      return { s, st, r };
+    const Q = this.Q, run = this.run, c = Q.criteria(run), o = this.other ? Q.criteria(this.other) : null;
+    const csv = run.source === 'loadtest-csv', st = run.settings || {}, s = Q.summary(run.traces, run.mode, run.endedAt, run.startedAt, run.warmupSec);
+    const rows = c.rows.map((r, i) => {
+      const other = o && o.rows[i] ? `<td class="cmp">${o.rows[i].value || ''} · ${o.rows[i].n}건</td>` : o ? '<td></td>' : '';
+      return `<tr data-crit="${r.key}" class="${this.f.crit === r.key ? 'sel' : ''}"><td class="nm"><i class="dot ${r.n ? 'bad' : 'good'}"></i>${r.name}</td><td>${r.limit}</td>
+        <td>${r.value}</td><td class="n ${r.n ? 'bad' : ''}">${r.n}건</td>${other}</tr>`;
+    }).join('');
+    const item = (label, value, warn) => `<span class="${warn ? 'warn' : ''}">${label} <b>${value == null || value === '' ? '—' : value}</b></span>`;
+    this.$('summary').innerHTML = `<header><h2>판정 근거 · ${run.mode === 'qas2' ? 'QAS 2 평시' : 'QAS 1 폭주'}</h2>
+        <small>${csv ? '부하 생성기가 잰 값 (공식 판정과 같은 기준)' : '서버 안에서 잰 값 · 공식 판정은 부하 생성기 기준이라 보내고 받는 시간만큼 더 길게 나온다'}</small></header>
+      <div class="judge-b">
+        <div class="result"><b class="${c.pass ? 'good' : 'bad'}">${c.pass ? '합격' : '불합격'}</b><span>${c.total}</span><span>기준 ${c.limit}</span>
+          ${o ? `<span class="cmp">비교: ${o.pass ? '합격' : '불합격'} · ${o.total}</span>` : ''}</div>
+        <table class="crit-t"><thead><tr><th>기준</th><th>합격선</th><th>측정값</th><th>넘긴 요청</th>${o ? '<th>비교</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>
+      </div>
+      <div class="conf">${item('요청', `${s.n}건 (짧은 질문 ${s.shortAll} · 긴 입력 ${s.longAll})`)}${item('엔진', st.engine, st.engine && st.engine !== 'real')}
+        ${item('워커', st.workers == null ? (s.workers.length || null) : st.workers + '대')}${item('모델 단계', st.stage)}${item('동시 실행 상한', st.cap)}
+        ${item('유형별 인출', st.typedPull == null ? null : st.typedPull ? '켬' : '끔')}</div>`;
+    this.$('summary').onclick = (e) => {
+      const tr = e.target.closest('tr[data-crit]');
+      if (tr) { this.f.crit = this.f.crit === tr.dataset.crit ? null : tr.dataset.crit; this.rows = 30; this.render(); }
     };
-    const a = col(run), b = this.other ? col(this.other) : null;
-    const kv = (label, get, bad, big) => {
-      const va = get(a), vb = b ? get(b) : null;
-      return `<div class="kv${big === true ? ' big' : big ? ' ' + big : ''}"><span>${label}</span><b class="${bad && bad(a) ? 'bad' : ''}">${va}</b>${b ? `<span class="slo">비교 ${vb}</span>` : ''}</div>`;
-    };
-    const qas2 = run.mode === 'qas2';
-    const trio = (x, k) => `${Q.sec(x.s[k + 'P50'], 1)} / ${Q.sec(x.s[k + 'P95'], 1)} / ${Q.sec(x.s[k + 'Max'], 1)}`;
-    this.$('summary').innerHTML =
-      (qas2
-        ? kv('3초 이내 첫 토큰', (x) => x.s.withinPct.toFixed(1) + '%', (x) => x.s.withinPct < Q.slo.qas2.withinPct, true)
-        : kv('SLO 초과', (x) => `${x.s.over}건 · ${x.s.overPct.toFixed(1)}%`, (x) => x.s.overPct > Q.slo.qas1.overPct, true))
-      + kv('요청', (x) => `${x.s.n}`, null, true)
-      + kv('짧은 질문 TTFT · P50 / P95 / 최대', (x) => trio(x, 'short'), null, 'mid')
-      + kv('긴 입력 TTFT · P50 / P95 / 최대', (x) => trio(x, 'long'), null, 'mid')
-      + '<div class="grow"></div>'
-      + kv('엔진', (x) => x.st.engine || '—', (x) => x.st.engine && x.st.engine !== 'real')
-      + kv('워커', (x) => (x.st.workers == null ? (x.s.workers.length || '—') : x.st.workers))
-      + kv('단계', (x) => x.st.stage || '—')
-      + kv('상한', (x) => (x.st.cap == null ? '—' : x.st.cap))
-      + kv('유형별 인출', (x) => (x.st.typedPull == null ? '—' : x.st.typedPull ? '켬' : '끔'));
   }
 
   /** 시간축: 같은 시각을 세로로 맞춘 네 줄. 끌어서 구간을 고른다. */
@@ -169,13 +169,13 @@ class QasAnalysis {
     const ys = [8, 8 + (H + G), 8 + 2 * (H + G), 8 + 3 * (H + G)], TH = ys[3] + H + 28;
     const bins = Array.from({ length: NB }, () => []);
     for (const t of traces) { const x = this.tOf(t); if (x != null && x >= 0) bins[Math.min(NB - 1, Math.floor(x / step))].push(t); }
-    const grid = 'rgba(245,239,223,.10)';
+    const grid = 'var(--trk)';
     const lane = (i, title, sub, ymax, body, unit) => {
-      let o = el('text', { x: 0, y: ys[i] + 15, 'font-size': 13, 'font-weight': 700, fill: 'var(--iv)' }, title)
-        + el('text', { x: 0, y: ys[i] + 32, 'font-size': 11, fill: 'var(--dsub)' }, sub);
+      let o = el('text', { x: 0, y: ys[i] + 15, 'font-size': 13, 'font-weight': 700, fill: 'var(--ink)' }, title)
+        + el('text', { x: 0, y: ys[i] + 32, 'font-size': 11, fill: 'var(--sub)' }, sub);
       for (const v of Q.ticks(ymax, 2)) {
         const y = ys[i] + H - (v / ymax) * H;
-        o += el('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: grid }) + el('text', { x: L - 7, y: y + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: 'var(--dsub)' }, v + (unit || ''));
+        o += el('line', { x1: L, x2: W - R, y1: y, y2: y, stroke: grid }) + el('text', { x: L - 7, y: y + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: 'var(--sub)' }, v + (unit || ''));
       }
       return o + body;
     };
@@ -185,7 +185,7 @@ class QasAnalysis {
     let b1 = '';
     bins.forEach((b, i) => {
       let y = ys[0] + H;
-      for (const [k, c] of [['short', 'var(--lime)'], ['long', 'var(--org)']]) {
+      for (const [k, c] of [['short', 'var(--limed)'], ['long', 'var(--orgd)']]) {
         const h = (b.filter((t) => Q.kind(t) === k).length / c1max) * H;
         if (h > 0) { b1 += el('rect', { x: (X(i * step) + 1.5).toFixed(1), y: (y - h).toFixed(1), width: bw.toFixed(1), height: h.toFixed(1), rx: 2, fill: c }); y -= h + 1; }
       }
@@ -196,7 +196,7 @@ class QasAnalysis {
     const ws = waitOf('short'), wl = waitOf('long'), c2max = Math.max(4, ...ws, ...wl);
     const linePath = (arr, i, ymax) => arr.map((v, k) => (k ? 'L' : 'M') + X(k * step).toFixed(1) + ' ' + (ys[i] + H - (Math.min(v, ymax) / ymax) * H).toFixed(1)).join(' ');
     const areaOf = (arr, i, ymax, c) => el('path', { d: `${linePath(arr, i, ymax)} L${X(tmax).toFixed(1)} ${ys[i] + H} L${X(0)} ${ys[i] + H} Z`, fill: c, 'fill-opacity': .2 }) + el('path', { d: linePath(arr, i, ymax), fill: 'none', stroke: c, 'stroke-width': 2.4 });
-    const b2 = areaOf(ws, 1, c2max, 'var(--lime)') + areaOf(wl, 1, c2max, 'var(--org)');
+    const b2 = areaOf(ws, 1, c2max, 'var(--limed)') + areaOf(wl, 1, c2max, 'var(--orgd)');
     // 3. 실행 중 (지표가 있으면 실행 중 수와 상한, 없으면 답변 생성 중인 수)
     let b3, c3max, title3, sub3;
     const series = run.series || [];
@@ -205,13 +205,13 @@ class QasAnalysis {
       c3max = Math.max(cap * 1.2, ...series.map((s) => s.active), 4);
       const d = series.filter((s) => s.t / 1000 <= tmax).map((s, k) => (k ? 'L' : 'M') + X(s.t / 1000).toFixed(1) + ' ' + (ys[2] + H - (s.active / c3max) * H).toFixed(1)).join(' ');
       const yc = ys[2] + H - (cap / c3max) * H;
-      b3 = el('path', { d, fill: 'none', stroke: 'var(--iv)', 'stroke-width': 2.4 })
-        + (cap > 0 ? el('line', { x1: L, x2: W - R, y1: yc, y2: yc, stroke: 'var(--hot)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }) + el('text', { x: W - R - 4, y: yc - 6, 'text-anchor': 'end', 'font-size': 11, 'font-weight': 700, fill: 'var(--hot)' }, '상한 ' + cap) : '');
+      b3 = el('path', { d, fill: 'none', stroke: 'var(--ink)', 'stroke-width': 2.4 })
+        + (cap > 0 ? el('line', { x1: L, x2: W - R, y1: yc, y2: yc, stroke: 'var(--brick)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }) + el('text', { x: W - R - 4, y: yc - 6, 'text-anchor': 'end', 'font-size': 11, 'font-weight': 700, fill: 'var(--brick)' }, '상한 ' + cap) : '');
       title3 = '실행 중'; sub3 = 'lease 수';
     } else {
       const gen = Array.from({ length: NB + 1 }, (_, i) => traces.filter((t) => t.relayedAt > 0 && t.relayedAt <= at(i) && !(t.doneAt > 0 && t.doneAt <= at(i))).length);
       c3max = Math.max(4, ...gen);
-      b3 = areaOf(gen, 2, c3max, 'var(--iv)');
+      b3 = areaOf(gen, 2, c3max, 'var(--ink)');
       title3 = '답변 생성 중'; sub3 = '첫 토큰~완료';
     }
     // 4. 구간별 소요 (고른 통계)
@@ -225,26 +225,26 @@ class QasAnalysis {
     per.forEach((p, i) => {
       if (p.total == null) return;
       let y = ys[3] + H;
-      const parts = p.has ? p.segs.map((v, k) => [v || 0, `var(--d${k + 1})`]) : [[p.total, 'var(--d4)']];
+      const parts = p.has ? p.segs.map((v, k) => [v || 0, `var(--s${k + 1})`]) : [[p.total, 'var(--s1)']];
       for (const [v, c] of parts) {
         const h = (v / 1000 / c4max) * H;
         b4 += el('rect', { x: (X(i * step) + 1.5).toFixed(1), y: (y - h).toFixed(1), width: bw.toFixed(1), height: Math.max(h, .6).toFixed(1), fill: c }); y -= h;
       }
     });
     const ysl = ys[3] + H - (line / c4max) * H;
-    b4 += el('line', { x1: L, x2: W - R, y1: ysl, y2: ysl, stroke: 'var(--hot)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }) + el('text', { x: L + 6, y: ysl - 6, 'font-size': 11, 'font-weight': 700, fill: 'var(--hot)' }, `SLO ${line}s`);
+    b4 += el('line', { x1: L, x2: W - R, y1: ysl, y2: ysl, stroke: 'var(--brick)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }) + el('text', { x: L + 6, y: ysl - 6, 'font-size': 11, 'font-weight': 700, fill: 'var(--brick)' }, `합격선 ${line}초`);
 
     let o = '';
     for (const v of Q.ticks(tmax, 8)) {
-      o += el('line', { x1: X(v), x2: X(v), y1: 4, y2: TH - 26, stroke: grid }) + el('text', { x: X(v), y: TH - 6, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--dsub)' }, v + 's');
+      o += el('line', { x1: X(v), x2: X(v), y1: 4, y2: TH - 26, stroke: grid }) + el('text', { x: X(v), y: TH - 6, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--sub)' }, v + 's');
     }
-    if (this.sel) o += el('rect', { x: X(this.sel[0]), y: 2, width: Math.max(2, X(this.sel[1]) - X(this.sel[0])), height: TH - 30, rx: 6, fill: 'var(--lime)', 'fill-opacity': .10, stroke: 'var(--lime)', 'stroke-opacity': .7, 'stroke-dasharray': '5 4' });
+    if (this.sel) o += el('rect', { x: X(this.sel[0]), y: 2, width: Math.max(2, X(this.sel[1]) - X(this.sel[0])), height: TH - 30, rx: 6, fill: 'var(--limed)', 'fill-opacity': .12, stroke: 'var(--limed)', 'stroke-opacity': .9, 'stroke-dasharray': '5 4' });
     const statName = { p50: 'P50', p95: 'P95', max: '최대' }[this.f.stat];
     o += lane(0, qas2 ? '보낸 요청' : '첫 토큰 수신', `건 / ${step}초`, c1max, b1)
       + lane(1, '첫 토큰 대기', '요청 수', c2max, b2)
       + lane(2, title3, sub3, c3max, b3)
-      + lane(3, '구간별 소요', `${statName} · 초`, c4max, b4, 's');
-    if (this.cursorT != null) o += el('line', { x1: X(this.cursorT), x2: X(this.cursorT), y1: 2, y2: TH - 28, stroke: 'var(--iv)', 'stroke-width': 1.5 });
+      + lane(3, '요소별 소요', `${statName} · 초`, c4max, b4, 's');
+    if (this.cursorT != null) o += el('line', { x1: X(this.cursorT), x2: X(this.cursorT), y1: 2, y2: TH - 28, stroke: 'var(--ink)', 'stroke-width': 1.5 });
     const box = this.$('timeline');
     box.innerHTML = el('svg', { viewBox: `0 0 ${W} ${TH}`, class: 'brush', role: 'img', 'aria-label': '시간축에 맞춘 네 가지 그래프' }, o);
     this.$('timeline-note').textContent = (qas2 ? '기준 시각: 요청을 보낸 시각' : '기준 시각: 첫 토큰을 받은 시각') + ' · 끌어서 구간 선택';
@@ -283,47 +283,69 @@ class QasAnalysis {
     svg.addEventListener('pointerleave', () => { if (this.cursorT != null && !this.dragging) { this.cursorT = null; this.renderTimeline(); } });
   }
 
+  /** 점 그래프. QAS 1은 종류마다 합격선이 달라서(30초 · 180초) 세로를 "합격선 대비 %"로 맞춘다. */
   renderScatter(list) {
     const Q = this.Q, el = Q.el, run = this.run, qas2 = run.mode === 'qas2';
-    const pts = list.filter((t) => t.relayedAt > 0).map((t) => ({ id: t.requestId, x: qas2 ? (t.createdAt - run.startedAt) / 1000 : t.initialPosition, y: Q.segs(t).total / 1000, long: Q.kind(t) === 'long', over: Q.over(t, run.mode, run.endedAt) }));
-    this.$('scatter-title').textContent = qas2 ? '보낸 시각 × TTFT' : '대기 순번 × TTFT';
-    const W = 420, H = 250, l = 40, r = 8, t = 8, b = 26, pw = W - l - r, ph = H - t - b;
-    const line = (qas2 ? Q.slo.qas2.ttftMs : Q.slo.qas1.shortMs) / 1000;
+    const yOf = (t) => (qas2 ? Q.segs(t).total / 1000 : Q.segs(t).total / Q.limitOf(t, 'qas1') * 100);
+    const pts = list.filter((t) => t.relayedAt > 0).map((t) => ({ id: t.requestId, x: qas2 ? (t.createdAt - run.startedAt) / 1000 : t.initialPosition, y: yOf(t), long: Q.kind(t) === 'long', over: Q.over(t, run.mode, run.endedAt) }));
+    this.$('scatter-title').textContent = qas2 ? '보낸 시각 × 첫 토큰' : '대기 순번 × 첫 토큰 (합격선 대비)';
+    const W = 420, H = 300, l = 44, r = 8, t = 20, b = 26, pw = W - l - r, ph = H - t - b;
+    const line = qas2 ? Q.slo.qas2.ttftMs / 1000 : 100, unit = qas2 ? 's' : '%';
     const ymax = Math.max(line * 1.25, ...pts.map((p) => p.y * 1.06)), xmax = Math.max(qas2 ? 30 : 50, ...pts.map((p) => p.x * 1.02));
     const X = (v) => l + (v / xmax) * pw, Y = (v) => t + ph - (Math.min(v, ymax) / ymax) * ph;
     let o = '';
-    for (const v of Q.ticks(ymax, 4)) o += el('line', { x1: l, x2: W - r, y1: Y(v), y2: Y(v), stroke: 'var(--trk)' }) + el('text', { x: l - 6, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: 'var(--sub)' }, v + 's');
+    for (const v of Q.ticks(ymax, 4)) o += el('line', { x1: l, x2: W - r, y1: Y(v), y2: Y(v), stroke: 'var(--trk)' }) + el('text', { x: l - 6, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 10.5, fill: 'var(--sub)' }, v + unit);
     for (const v of Q.ticks(xmax, 4)) o += el('text', { x: X(v), y: H - 8, 'text-anchor': 'middle', 'font-size': 10.5, fill: 'var(--sub)' }, qas2 ? v + 's' : v);
     for (const p of pts) {
       const on = p.id === this.picked;
       o += el('circle', { cx: X(p.x).toFixed(1), cy: Y(p.y).toFixed(1), r: on ? 6 : p.over ? 3.6 : 2.8, 'data-id': p.id, fill: p.over ? 'var(--brick)' : p.long ? 'var(--orgd)' : 'var(--limed)', 'fill-opacity': .85, stroke: on ? 'var(--ink)' : null, 'stroke-width': on ? 2 : null, style: 'cursor:pointer' });
     }
-    o += el('line', { x1: l, x2: W - r, y1: Y(line), y2: Y(line), stroke: 'var(--brick)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' });
+    o += el('line', { x1: l, x2: W - r, y1: Y(line), y2: Y(line), stroke: 'var(--brick)', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' })
+      + el('text', { x: l + 6, y: Y(line) - 6, 'font-size': 11, 'font-weight': 700, fill: 'var(--brick)' }, qas2 ? '합격선 3초' : '합격선 (짧은 질문 30초 · 긴 입력 180초)');
     const box = this.$('scatter');
     box.innerHTML = pts.length ? el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '요청별 첫 토큰 시간' }, o) : '<div class="empty">조건에 맞는 요청이 없습니다</div>';
     box.onclick = (e) => { const id = e.target.getAttribute && e.target.getAttribute('data-id'); if (id) { this.picked = id; this.render(); } };
   }
 
+  /** 요소별 소요 시간: 요청이 지나가는 요소 순서대로, 종류별로 한 줄씩. 아래는 긴 입력 순번 안내와 1초 선. */
   renderDist(list) {
-    const Q = this.Q, got = list.filter((t) => t.relayedAt > 0);
-    const rows = [...Q.segKeys, 'total'].map((k) => {
-      const v = got.map((t) => Q.segs(t)[k]);
-      return { k, p50: Q.pq(v, 0.5), p95: Q.pq(v, 0.95), max: Q.stat(v, 'max') };
-    });
-    const scale = Math.max(1, ...rows.map((r) => r.max || 0));
-    const names = [...Q.segNames, '전체'];
-    this.$('dist').innerHTML = rows.map((r, i) => {
-      const c = i < 4 ? `var(--s${i + 1})` : 'var(--ink)';
-      if (r.max == null) return `<div class="seg"><span class="nm"><i style="background:${c}"></i>${names[i]}</span><span></span><span class="val">기록 없음</span></div>`;
-      return `<div class="seg"${i === 4 ? ' style="border-top:1.5px solid var(--ink);margin-top:6px;padding-top:12px"' : ''}><span class="nm"><i style="background:${c}"></i>${names[i]}</span>
-        <div class="bar"><u style="left:${(r.p50 / scale * 100).toFixed(1)}%;width:${Math.max(1.5, (r.max - r.p50) / scale * 100).toFixed(1)}%;background:${c}"></u><em style="left:${(r.p95 / scale * 100).toFixed(1)}%;background:${c}"></em></div>
-        <span class="val">${Q.sec(r.p50, 1)} · ${Q.sec(r.p95, 1)} · ${Q.sec(r.max, 1)}</span></div>`;
+    const Q = this.Q, run = this.run, stat = this.f.stat, statName = { p50: 'P50', p95: 'P95', max: '최대' }[stat];
+    const got = list.filter((t) => t.relayedAt > 0);
+    const kinds = [['short', '짧은 질문'], ['long', '긴 입력']].map(([k, name]) => {
+      const of = got.filter((t) => Q.kind(t) === k);
+      return { k, name, n: of.length, segs: Q.segKeys.map((key) => Q.stat(of.map((t) => Q.segs(t)[key]), stat)), total: Q.stat(of.map((t) => Q.segs(t).total), stat),
+        limit: run.mode === 'qas2' ? Q.slo.qas2.ttftMs : k === 'long' ? Q.slo.qas1.longMs : Q.slo.qas1.shortMs };
+    }).filter((r) => r.n);
+    const sec = (ms) => (ms == null ? '—' : (ms / 1000).toFixed(ms < 10000 ? 2 : 1) + '초');
+    const scale = Math.max(1, ...kinds.map((r) => Math.max(r.total || 0, r.segs.reduce((a, v) => a + (v || 0), 0))));
+    const chips = ['이용자', ...Q.segNames, '이용자'].map((n, i) => (i === 0 || i === 5 ? `<span class="who">${n}</span>` : `<span class="el"><i style="background:var(--s${i})"></i>${n}</span>`)).join('<span class="ar">→</span>');
+    const rows = kinds.map((r) => {
+      const has = r.segs.some((v) => v != null);
+      const bar = has
+        ? r.segs.map((v, i) => `<div class="p" style="flex:${Math.max(.004, (v || 0) / scale).toFixed(4)} 1 0"><u style="background:var(--s${i + 1})"></u><b>${'①②③④'[i]} ${sec(v)}</b></div>`).join('') + `<div style="flex:${Math.max(0, 1 - r.segs.reduce((a, v) => a + (v || 0), 0) / scale).toFixed(4)} 1 0"></div>`
+        : '<div class="none">이 기록에는 구간별 시각이 없습니다 (부하 생성기 CSV는 전체 시간만 있음)</div>';
+      return `<div class="el-row"><div class="k"><b>${r.name}</b><span>${r.n}건</span></div><div class="bars">${bar}</div>
+        <div class="t"><b class="${r.total > r.limit ? 'bad' : ''}">${sec(r.total)}</b><span>전체 ${statName} · 합격선 ${r.limit / 1000}초</span></div></div>`;
     }).join('');
+    // 긴 입력 순번 안내 (QAS 1의 1초 기준): ① Front Gateway 접수 안에서 순번을 내보낸 시각까지
+    let ackRow = '';
+    if (run.mode === 'qas1') {
+      const acks = list.filter((t) => Q.kind(t) === 'long').map((t) => Q.segs(t).ack).filter((v) => v != null).sort((a, b) => a - b);
+      if (acks.length) {
+        const lim = Q.slo.qas1.ackMs, max = acks[acks.length - 1], p95 = Q.pq(acks, 0.95), over = acks.filter((v) => v > lim).length, sc = Math.max(lim * 1.5, max * 1.05);
+        const ticks = acks.map((v) => `<i class="${v > lim ? 'o' : ''}" style="left:${(v / sc * 100).toFixed(2)}%"></i>`).join('');
+        ackRow = `<div class="el-row ack"><div class="k"><b>긴 입력 순번 안내</b><span>${acks.length}건 · 선 하나 = 요청 하나</span></div>
+          <div class="strip">${ticks}<em style="left:${(lim / sc * 100).toFixed(2)}%"><span>합격선 1초</span></em></div>
+          <div class="t"><b class="${over ? 'bad' : ''}">${sec(p95)}</b><span>P95 · 가장 늦은 ${sec(max)} · 넘긴 ${over}건</span></div></div>`;
+      }
+    }
+    this.$('dist-note').textContent = `${statName} · 요소별 값을 더해도 전체 ${statName}와 같지는 않다 (요청마다 느린 구간이 다름)`;
+    this.$('dist').innerHTML = `<div class="el-flow">${chips}</div>${rows || '<div class="empty">첫 토큰을 받은 요청이 없습니다</div>'}${ackRow}`;
   }
 
   renderTable(list) {
     const Q = this.Q, run = this.run;
-    const val = { id: (t) => t.requestId, kind: (t) => Q.kind(t), tok: (t) => t.inputTokens, pos: (t) => t.initialPosition, total: (t) => Q.segs(t).total, s2: (t) => Q.segs(t).s2, worker: (t) => t.workerId || '' };
+    const val = { id: (t) => t.requestId, kind: (t) => Q.kind(t), tok: (t) => t.inputTokens, pos: (t) => t.initialPosition, total: (t) => Q.segs(t).total, ack: (t) => Q.segs(t).ack, s2: (t) => Q.segs(t).s2, worker: (t) => t.workerId || '' };
     const get = val[this.sort.key];
     const sorted = [...list].sort((a, b) => {
       const x = get(a), y = get(b);
@@ -333,7 +355,7 @@ class QasAnalysis {
       return (x < y ? -1 : x > y ? 1 : 0) * this.sort.dir;
     });
     const scale = Math.max(1, ...list.map((t) => Q.segs(t).total || 0));
-    const head = [['id', '요청'], ['kind', '종류'], ['tok', '입력 tok'], ['pos', '대기 순번'], ['total', 'TTFT'], [null, '구간 ① ② ③ ④'], ['s2', '② 대기'], ['worker', '워커']]
+    const head = [['id', '요청'], ['kind', '종류'], ['tok', '입력 tok'], ['pos', '대기 순번'], ['ack', '순번 안내'], ['total', '첫 토큰'], [null, '요소별 ① ② ③ ④'], ['s2', '② Queue Broker 대기'], ['worker', '워커']]
       .map(([k, label]) => `<th${k ? ` data-sort="${k}"` : ''}>${label}${k === this.sort.key ? (this.sort.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`).join('');
     const body = sorted.slice(0, this.rows).map((t) => {
       const s = Q.segs(t), over = Q.over(t, run.mode, run.endedAt);
@@ -341,11 +363,11 @@ class QasAnalysis {
         ? Q.segKeys.map((k, i) => `<i style="width:${((s[k] || 0) / scale * 100).toFixed(2)}%;background:var(--s${i + 1})"></i>`).join('')
         : `<i style="width:${((s.total || 0) / scale * 100).toFixed(2)}%;background:var(--s1)"></i>`;
       return `<tr data-id="${Q.esc(t.requestId)}" class="${t.requestId === this.picked ? 'sel' : ''}"><td>${Q.esc(t.requestId.slice(0, 8))}</td>
-        <td style="font-family:var(--sans)">${Q.kind(t) === 'long' ? '긴 입력' : '짧은 질문'}</td><td>${t.inputTokens}</td><td>${t.initialPosition}</td>
+        <td style="font-family:var(--sans)">${Q.kind(t) === 'long' ? '긴 입력' : '짧은 질문'}</td><td>${t.inputTokens}</td><td>${t.initialPosition}</td><td class="${run.mode === 'qas1' && Q.kind(t) === 'long' && s.ack > Q.slo.qas1.ackMs ? 'bad' : ''}">${Q.sec(s.ack)}</td>
         <td class="${over ? 'bad' : ''}" style="font-weight:700">${t.failed ? '실패' : s.total == null ? '대기 중' : Q.sec(s.total)}</td>
         <td style="width:40%"><div class="wf">${wf}</div></td><td>${Q.sec(s.s2)}</td><td>${Q.esc(t.workerId || '—')}</td></tr>`;
     }).join('');
-    this.$('table-note').textContent = `${list.length}건${this.sel || this.f.over || this.f.kind !== 'all' ? ' (걸러 봄)' : ''} 중 ${Math.min(this.rows, list.length)}건 · 열 이름을 눌러 정렬`;
+    this.$('table-note').textContent = `${list.length}건${this.sel || this.f.over || this.f.crit || this.f.kind !== 'all' ? ' (걸러 봄)' : ''} 중 ${Math.min(this.rows, list.length)}건 · 열 이름을 눌러 정렬`;
     this.$('table').innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
       + (list.length > this.rows ? `<div class="more"><button type="button" class="btn" id="more">더 보기 (${list.length - this.rows}건 남음)</button></div>` : '');
     this.$('table').onclick = (e) => {
@@ -364,15 +386,15 @@ class QasAnalysis {
     const off = (at) => (at > 0 ? '+' + ((at - t.createdAt) / 1000).toFixed(3) + 's' : '—');
     const rows = [['질문 접수', 'Front Gateway', t.createdAt], ['큐에 적재', 'Queue Broker', t.enqueuedAt], ['순번 안내 가능', 'Front Gateway', t.ackAt],
       ['워커가 꺼냄', t.workerId || 'Worker', t.pulledAt], ['첫 토큰 생성', t.workerId || 'Worker', t.firstTokenAt], ['첫 토큰 전달', 'Front Gateway', t.relayedAt], ['답변 끝', 'Front Gateway', t.doneAt]]
-      .map(([n, who, at]) => `<dt>${n}</dt><dd style="text-align:left;color:var(--dsub)">${Q.esc(who)}</dd><dd>${off(at)}</dd>`).join('');
-    const wf = s.s2 != null ? Q.segKeys.map((k, i) => `<i style="width:${((s[k] || 0) / total * 100).toFixed(2)}%;background:var(--d${i + 1})"></i>`).join('') : '<i style="width:100%;background:var(--d4)"></i>';
+      .map(([n, who, at]) => `<dt>${n}</dt><dd style="text-align:left;color:var(--sub)">${Q.esc(who)}</dd><dd>${off(at)}</dd>`).join('');
+    const wf = s.s2 != null ? Q.segKeys.map((k, i) => `<i style="width:${((s[k] || 0) / total * 100).toFixed(2)}%;background:var(--d${i + 1})"></i>`).join('') : '<i style="width:100%;background:var(--s1)"></i>';
     const real = /^[0-9a-f-]{20,}$/i.test(t.requestId);
     box.innerHTML = `<div class="row" style="justify-content:space-between;align-items:baseline"><b style="font-size:16px">${Q.kind(t) === 'long' ? '긴 입력' : '짧은 질문'} · ${t.inputTokens} tok</b>
-        <span class="mono" style="font-size:11.5px;color:var(--dsub)">대기 순번 ${t.initialPosition} · TTFT ${Q.sec(s.total)}${t.engine ? ' · ' + Q.esc(t.engine) : ''}</span></div>
+        <span class="mono" style="font-size:11.5px;color:var(--sub)">대기 순번 ${t.initialPosition} · 첫 토큰 ${Q.sec(s.total)}${t.engine ? ' · ' + Q.esc(t.engine) : ''}</span></div>
       <div class="wf">${wf}</div>
-      <div class="mono" style="font-size:12px;color:var(--dsub)">${s.s2 != null ? Q.segKeys.map((k, i) => `${Q.segNames[i]} ${Q.sec(s[k])}`).join(' · ') : '이 기록에는 구간별 시각이 없습니다 (부하 생성기 CSV)'}</div>
+      <div class="mono" style="font-size:12px;color:var(--sub)">${s.s2 != null ? Q.segKeys.map((k, i) => `${Q.segNames[i]} ${Q.sec(s[k])}`).join(' · ') : '이 기록에는 구간별 시각이 없습니다 (부하 생성기 CSV)'}</div>
       <dl>${rows}</dl>
-      ${real ? `<div class="mono" style="font-size:11.5px;color:var(--dsub)">서버 로그에서 이 요청 찾기 (서버에서 실행)</div><code>docker compose logs --no-color | grep ${Q.esc(t.requestId)}</code>` : ''}`;
+      ${real ? `<div class="mono" style="font-size:11.5px;color:var(--sub)">서버 로그에서 이 요청 찾기 (서버에서 실행)</div><code>docker compose logs --no-color | grep ${Q.esc(t.requestId)}</code>` : ''}`;
   }
 }
 

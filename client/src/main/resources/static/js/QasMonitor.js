@@ -177,19 +177,20 @@ class QasMonitor {
   renderScatter(traces, run, now) {
     const Q = this.Q, el = Q.el, qas2 = this.mode === 'qas2', box = this.$('scatter');
     const pts = traces.filter((t) => t.relayedAt > 0).map((t) => ({
-      x: qas2 ? (t.createdAt - run.startedAt) / 1000 : t.initialPosition, y: Q.segs(t).total / 1000,
+      // QAS 1은 종류마다 합격선이 달라서(짧은 질문 30초 · 긴 입력 180초) 세로를 "합격선 대비 %"로 맞춘다
+      x: qas2 ? (t.createdAt - run.startedAt) / 1000 : t.initialPosition, y: qas2 ? Q.segs(t).total / 1000 : Q.segs(t).total / Q.limitOf(t, 'qas1') * 100,
       long: Q.kind(t) === 'long', over: Q.over(t, this.mode, now),
     }));
-    this.$('scatter-title').textContent = qas2 ? '요청 하나하나의 첫 토큰 시간 (보낸 순서대로)' : '요청 하나하나의 첫 토큰 시간 (줄 선 순서대로)';
+    this.$('scatter-title').textContent = qas2 ? '요청 하나하나의 첫 토큰 시간 (보낸 순서대로)' : '요청 하나하나의 첫 토큰 시간 (합격선 대비 · 줄 선 순서대로)';
     const W = Math.max(480, box.clientWidth), H = Math.max(280, box.clientHeight), l = 52, r = 16, t = 14, b = 40, pw = W - l - r, ph = H - t - b;
-    const line = qas2 ? Q.slo.qas2.ttftMs / 1000 : Q.slo.qas1.shortMs / 1000;
+    const line = qas2 ? Q.slo.qas2.ttftMs / 1000 : 100, unit = qas2 ? '초' : '%';
     const ymax = Math.max(line * 1.18, ...pts.map((p) => p.y * 1.08));
     const xmax = Math.max(qas2 ? 30 : 50, ...pts.map((p) => p.x * 1.02));
     const X = (v) => l + (v / xmax) * pw, Y = (v) => t + ph - (Math.min(v, ymax) / ymax) * ph;
     let o = '';
     for (const v of Q.ticks(ymax, 4)) {
       o += el('line', { x1: l, x2: W - r, y1: Y(v), y2: Y(v), stroke: 'var(--trk)' })
-        + el('text', { x: l - 10, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 13, fill: 'var(--sub)' }, v + '초');
+        + el('text', { x: l - 10, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 13, fill: 'var(--sub)' }, v + unit);
     }
     for (const v of Q.ticks(xmax, 5)) {
       o += el('text', { x: X(v), y: H - 18, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--sub)' }, qas2 ? v + '초' : v);
@@ -205,7 +206,7 @@ class QasMonitor {
     }
     o += el('line', { x1: l, x2: W - r, y1: Y(line), y2: Y(line), stroke: 'var(--brick)', 'stroke-width': 2, 'stroke-dasharray': '8 6' })
       + el('text', { x: l + 8, y: Y(line) - 9, 'font-size': 14, 'font-weight': 700, fill: 'var(--brick)' },
-        qas2 ? '합격선 3초' : '짧은 질문 합격선 30초 (긴 입력은 180초)');
+        qas2 ? '합격선 3초' : '합격선 (짧은 질문 30초 · 긴 입력 180초)');
     box.innerHTML = pts.length ? el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '요청별 첫 토큰 시간' }, o)
       : '<div class="empty">요청이 첫 토큰을 받을 때마다 점이 하나씩 찍힙니다</div>';
   }

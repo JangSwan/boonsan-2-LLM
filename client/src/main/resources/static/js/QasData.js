@@ -3,6 +3,7 @@
  * - Front Gateway의 요청별 구간 기록(TraceResponse)과 Monitoring 지표를 읽는다.
  * - 구간: ① 접수 = enqueuedAt - createdAt, ② 대기열 대기 = pulledAt - enqueuedAt,
  *         ③ 워커 처리 = firstTokenAt - pulledAt, ④ 전달 = relayedAt - firstTokenAt, 전체 = relayedAt - createdAt
+ * - 구간 이름은 그 시간을 쓰는 런타임 요소로 부른다: ① Front Gateway(접수) ② Queue Broker(대기) ③ Worker(첫 토큰까지) ④ Front Gateway(전달)
  * - 합격선 판정, 통계, 시험 기록(브라우저 저장·파일 내려받기·불러오기)을 맡는다.
  */
 (function () {
@@ -15,7 +16,7 @@
       qas1: { shortMs: 30000, longMs: 180000, ackMs: 1000, overPct: 0.1 },
       qas2: { ttftMs: 3000, withinPct: 95, warmupSec: 20 },
     },
-    segNames: ['① 접수', '② 대기열 대기', '③ 워커 처리', '④ 전달'],
+    segNames: ['① Front Gateway 접수', '② Queue Broker 대기', '③ Worker 처리', '④ Front Gateway 전달'],
     segKeys: ['s1', 's2', 's3', 's4'],
 
     kind(t) { return t.inputTokens >= Q.longTokens ? 'long' : 'short'; },
@@ -39,6 +40,52 @@
       const long = Q.kind(t) === 'long';
       if (waited > (long ? Q.slo.qas1.longMs : Q.slo.qas1.shortMs)) return true;
       return long && s.ack != null && s.ack > Q.slo.qas1.ackMs;
+    },
+
+    /** 첫 토큰까지 걸린 시간(ms). 아직 못 받았으면 시험이 끝날 때까지 기다린 시간. */
+    waited(t, now) {
+      const s = Q.segs(t);
+      return s.total != null ? s.total : Math.max(0, (now || t.doneAt || t.updatedAt || t.createdAt) - t.createdAt);
+    },
+    /** 첫 토큰 합격선(ms): QAS 2는 모두 3초, QAS 1은 짧은 질문 30초 · 긴 입력 180초. */
+    limitOf(t, mode) {
+      return mode === 'qas2' ? Q.slo.qas2.ttftMs : Q.kind(t) === 'long' ? Q.slo.qas1.longMs : Q.slo.qas1.shortMs;
+    },
+    /**
+     * 판정 근거: QAS의 기준마다 합격선, 측정값, 그 기준을 넘긴 요청을 뽑는다 (over()와 같은 규칙을 기준별로 나눈 것).
+     * rows[].hit은 그 기준을 넘긴 요청을 고르는 함수다.
+     */
+    criteria(run) {
+      const now = run.endedAt, s = Q.summary(run.traces, run.mode, now, run.startedAt, run.warmupSec);
+      const sec = (ms, d) => (ms == null ? '—' : (ms / 1000).toFixed(d == null ? 1 : d) + '초');
+      const count = (hit) => run.traces.filter(hit).length;
+      const failed = (t) => !!t.failed;
+      if (run.mode === 'qas2') {
+        const warm = s.warmupSec * 1000, judged = (t) => t.createdAt - run.startedAt >= warm;
+        const late = (t) => judged(t) && !t.failed && Q.waited(t, now) > Q.slo.qas2.ttftMs;
+        return {
+          rows: [
+            { key: 'ttft', name: '첫 토큰', limit: '3초 안', value: `P95 ${sec(s.allP95, 2)}`, hit: late, n: count(late) },
+            { key: 'failed', name: '실패한 요청', limit: '없어야 함', value: '', hit: (t) => judged(t) && failed(t), n: count((t) => judged(t) && failed(t)) },
+          ],
+          total: `3초 안에 답이 시작된 요청 ${s.withinPct.toFixed(1)}% (판정 ${s.judged}건, 워밍업 ${s.warmupSec}초 제외)`,
+          limit: `${Q.slo.qas2.withinPct}% 이상`, pass: s.judged > 0 && s.withinPct >= Q.slo.qas2.withinPct,
+        };
+      }
+      const kindIs = (k) => (t) => Q.kind(t) === k;
+      const late = (k) => (t) => kindIs(k)(t) && !t.failed && Q.waited(t, now) > Q.limitOf(t, 'qas1');
+      const ack = (t) => kindIs('long')(t) && Q.segs(t).ack != null && Q.segs(t).ack > Q.slo.qas1.ackMs;
+      const acks = run.traces.filter(kindIs('long')).map((t) => Q.segs(t).ack);
+      return {
+        rows: [
+          { key: 'short', name: '짧은 질문 첫 토큰', limit: '30초 안', value: `가장 늦은 ${sec(s.shortMax)}`, hit: late('short'), n: count(late('short')) },
+          { key: 'long', name: '긴 입력 첫 토큰', limit: '180초 안', value: `가장 늦은 ${sec(s.longMax)}`, hit: late('long'), n: count(late('long')) },
+          { key: 'ack', name: '긴 입력 순번 안내', limit: '1초 안', value: `P95 ${sec(Q.pq(acks, 0.95), 2)} · 가장 늦은 ${sec(Q.stat(acks, 'max'), 2)}`, hit: ack, n: count(ack) },
+          { key: 'failed', name: '실패한 요청', limit: '없어야 함', value: '', hit: failed, n: count(failed) },
+        ],
+        total: `기한을 넘겼거나 실패한 요청 ${s.over}건 / ${s.judged}건 = ${s.overPct.toFixed(2)}%`,
+        limit: `${Q.slo.qas1.overPct}% 이하`, pass: s.judged > 0 && s.overPct <= Q.slo.qas1.overPct,
+      };
     },
 
     pq(values, q) {
