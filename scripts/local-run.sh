@@ -28,7 +28,7 @@ env_of() {
     front-gateway)  echo "front-gateway 8080 BROKER_URLS=$BROKERS" ;;
     worker-spare)   echo "worker 8096 WORKER_START_ON_BOOT_SIGNAL=true BROKER_URLS=$BROKERS MEMBERSHIP_URLS=$MEMBERSHIPS" ;;
     worker-*)       echo "worker 809${1#worker-} BROKER_URLS=$BROKERS MEMBERSHIP_URLS=$MEMBERSHIPS" ;;
-    client)         echo "client 8140" ;;
+    client)         echo "client 8140 LOADTEST_RESULTS_DIR=$ROOT/results" ;;
     *) echo "알 수 없는 서비스: $1" >&2; exit 1 ;;
   esac
 }

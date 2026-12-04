@@ -47,7 +47,7 @@ public class LoadTest {
 
     // ---- 보고서 기준값 (QAS1·QAS2) ----
     static final long SHORT_FIRST_TOKEN_LIMIT_MS = 30_000;
-    static final long LONG_POSITION_LIMIT_MS = 1_000;
+    static final long LONG_POSITION_LIMIT_MS = 1_500;   // 12/4 팀 결정으로 1초 → 1.5초 (docs/design.md QAS 1)
     static final long LONG_FIRST_TOKEN_LIMIT_MS = 180_000;
     static final double QAS1_ERROR_RATE_LIMIT = 0.001;
     static final long QAS2_P95_LIMIT_MS = 3_000;
@@ -96,7 +96,7 @@ public class LoadTest {
             }
             boolean guided = (positionMs >= 0 && positionMs <= LONG_POSITION_LIMIT_MS)
                     || (firstTokenMs >= 0 && firstTokenMs <= LONG_POSITION_LIMIT_MS);
-            if (!guided) return "long-position>1s";
+            if (!guided) return "long-position>1.5s";
             if (firstTokenMs < 0 || firstTokenMs > LONG_FIRST_TOKEN_LIMIT_MS) return "long-ttft>180s";
             return null;
         }
@@ -113,6 +113,8 @@ public class LoadTest {
     final int timeoutSec;
     final int drainSec;
     final String csv;
+    /** 결과를 QAS 화면이 읽을 수 있게 남기는 폴더 (client 앱이 이 폴더를 화면에 내준다). "none"이면 남기지 않는다. */
+    final String resultsDir;
     final boolean failOnFail;
     final int charsPerToken;
     final int shortTokensMin;
@@ -131,6 +133,8 @@ public class LoadTest {
     final Map<Result, InputStream[]> active = new java.util.concurrent.ConcurrentHashMap<>();
     final java.util.concurrent.atomic.AtomicBoolean reported = new java.util.concurrent.atomic.AtomicBoolean();
     long startNanos;
+    /** 시험을 시작한 시각 (epoch ms). 화면이 자기 시험의 결과인지 맞춰 보는 데 쓴다. */
+    long startedAtMs;
 
     LoadTest(Map<String, String> a) {
         url = a.getOrDefault("url", "http://localhost:8080").replaceAll("/+$", "");
@@ -143,6 +147,7 @@ public class LoadTest {
         timeoutSec = Integer.parseInt(a.getOrDefault("timeout-sec", "600"));
         drainSec = Integer.parseInt(a.getOrDefault("drain-sec", "60"));
         csv = a.get("csv");
+        resultsDir = a.getOrDefault("results-dir", "results");
         failOnFail = a.containsKey("fail-on-fail");
         charsPerToken = Integer.parseInt(a.getOrDefault("chars-per-token", "4"));
         shortTokensMin = Integer.parseInt(a.getOrDefault("short-tokens-min", "20"));
@@ -200,6 +205,7 @@ public class LoadTest {
         CountDownLatch gate = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(requests);
         startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < requests; i++) {
                 Result r = planned.get(i);
@@ -216,6 +222,7 @@ public class LoadTest {
                 });
             }
             startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
             gate.countDown();
             progressUntil(done, requests, Long.MAX_VALUE);  // 요청마다 timeout-sec로 끊기므로 전체도 그 안에 끝난다
         }
@@ -232,6 +239,7 @@ public class LoadTest {
         AtomicInteger seq = new AtomicInteger();
         CountDownLatch done = new CountDownLatch(concurrency);
         startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int c = 0; c < concurrency; c++) {
                 final int lane = c;
@@ -414,21 +422,32 @@ public class LoadTest {
         double rate = rs.isEmpty() ? 1 : (double) errors / rs.size();
         boolean pass = rate <= QAS1_ERROR_RATE_LIMIT;
 
+        List<Result> shorts = rs.stream().filter(r -> r.kind == Kind.SHORT).toList();
+        List<Result> longs = rs.stream().filter(r -> r.kind.isLong()).toList();
+        List<Long> longPos = longs.stream().filter(r -> r.positionMs >= 0).map(r -> r.positionMs).toList();
+        int overShort = reasons.getOrDefault("short-ttft>30s", 0), overLong = reasons.getOrDefault("long-ttft>180s", 0);
+        int overPos = reasons.getOrDefault("long-position>1.5s", 0), failures = errors - overShort - overLong - overPos;
+
+        // 결과 표: 기준마다 합격선, 측정값, 넘긴 요청 수. 맨 아래가 판정이다
         System.out.println();
-        System.out.println("===== QAS1 폭주 결과 =====");
-        System.out.printf("요청 %d건 (짧은 %d / 긴 %d), 전체 소요 %.1f초, 최대 동시 연결 %d%n", rs.size(),
-                count(rs, false), count(rs, true), wallMs / 1000.0, maxInFlight.get());
-        printTtft("짧은 질문 첫 토큰", rs.stream().filter(r -> r.kind == Kind.SHORT).toList());
-        printTtft("긴 입력 첫 토큰", rs.stream().filter(r -> r.kind.isLong()).toList());
-        List<Long> longPos = rs.stream().filter(r -> r.kind.isLong() && r.positionMs >= 0).map(r -> r.positionMs).toList();
-        System.out.printf("긴 입력 순번 안내 시간: p95 %s, 최대 %s (기준 1초)%n",
-                fmt(percentile(longPos, 95)), fmt(longPos.isEmpty() ? -1 : Collections.max(longPos)));
-        System.out.printf("에러 %d건 / %d건 = %.2f%% (기준 0.1%% 이하)%n", errors, rs.size(), rate * 100);
+        rule('=');
+        System.out.printf(" QAS 1 폭주    요청 %d건 (짧은 질문 %d · 긴 입력 %d) · 전체 %.1f초 · 최대 동시 연결 %d%n", rs.size(),
+                shorts.size(), longs.size(), wallMs / 1000.0, maxInFlight.get());
+        rule('-');
+        row("기준", "합격선", "가장 늦은 값", "P95", "넘긴 요청");
+        row("짧은 질문 첫 토큰", "30초 안", sec(max(ttfts(shorts))), sec(percentile(ttfts(shorts), 95)), mark(overShort));
+        row("긴 입력 첫 토큰", "180초 안", sec(max(ttfts(longs))), sec(percentile(ttfts(longs), 95)), mark(overLong));
+        row("긴 입력 순번 안내", "1.5초 안", sec(max(longPos)), sec(percentile(longPos, 95)), mark(overPos));
+        row("실패한 요청", "없어야 함", "", "", mark(failures));
+        rule('-');
+        System.out.printf(" 넘겼거나 실패한 요청  %d건 / %d건 = %.2f%%   (기준 0.1%% 이하)%n", errors, rs.size(), rate * 100);
+        System.out.println(" 판정  " + color(pass ? "PASS" : "FAIL", pass));
+        rule('=');
         reasons.forEach((k, v) -> System.out.printf("  - %s: %d건%n", k, v));
         if (maxOkPos > 0) System.out.printf("30초 안에 첫 토큰을 받은 짧은 질문의 최대 초기 순번: %d%n", maxOkPos);
         if (minMissPos != Integer.MAX_VALUE) System.out.printf("30초를 넘긴 짧은 질문의 최소 초기 순번: %d%n", minMissPos);
+        publish("qas1", rs, pass, String.format(Locale.ROOT, "\"errors\":%d,\"errorPct\":%.4f", errors, rate * 100));
         reportAnswers(rs);
-        System.out.println("판정: " + (pass ? "PASS" : "FAIL"));
         return pass;
     }
 
@@ -446,20 +465,73 @@ public class LoadTest {
         long p95WithMissing = percentile(withMissing, 95);
         boolean pass = !rs.isEmpty() && p95WithMissing <= QAS2_P95_LIMIT_MS;
 
-        System.out.println();
-        System.out.println("===== QAS2 첫 응답 속도 결과 =====");
-        System.out.printf("전체 %d건 중 측정 구간 %d건 (워밍업 %d건 제외), 전체 소요 %.1f초, 최대 동시 연결 %d%n",
-                all.size(), rs.size(), all.size() - rs.size(), wallMs / 1000.0, maxInFlight.get());
-        System.out.printf("측정 구간 처리량: %.2f건/초%n", rs.size() / Math.max(1.0, durationSec));
-        printTtft("전체 첫 토큰", rs);
-        printTtft("짧은 질문 첫 토큰", rs.stream().filter(r -> r.kind == Kind.SHORT).toList());
-        printTtft("긴 입력 첫 토큰", rs.stream().filter(r -> r.kind.isLong()).toList());
         long within = ttft.stream().filter(v -> v <= QAS2_P95_LIMIT_MS).count();
-        System.out.printf("3초 이내 첫 토큰 비율: %.1f%% (기준 95%% 이상), 첫 토큰 없음 %d건%n",
-                rs.isEmpty() ? 0 : within * 100.0 / rs.size(), missing);
+        double withinPct = rs.isEmpty() ? 0 : within * 100.0 / rs.size();
+        List<Result> shorts = rs.stream().filter(r -> r.kind == Kind.SHORT).toList();
+        List<Result> longs = rs.stream().filter(r -> r.kind.isLong()).toList();
+
+        System.out.println();
+        rule('=');
+        System.out.printf(" QAS 2 평시    측정 %d건 (전체 %d건 중 워밍업 %d건 제외) · 전체 %.1f초 · 처리량 %.2f건/초 · 최대 동시 연결 %d%n",
+                rs.size(), all.size(), all.size() - rs.size(), wallMs / 1000.0, rs.size() / Math.max(1.0, durationSec), maxInFlight.get());
+        rule('-');
+        row("첫 토큰", "요청", "P50", "P95", "가장 늦은 값");
+        for (Object[] g : new Object[][] {{"전체", rs}, {"짧은 질문", shorts}, {"긴 입력", longs}}) {
+            @SuppressWarnings("unchecked") List<Result> list = (List<Result>) g[1];
+            List<Long> v = ttfts(list);
+            row((String) g[0], list.size() + "건", sec(percentile(v, 50)), sec(percentile(v, 95)), sec(max(v)));
+        }
+        rule('-');
+        System.out.printf(" 3초 안에 답이 시작된 요청  %d건 / %d건 = %.1f%%   (기준 95%% 이상) · 첫 토큰 없음 %d건%n", within, rs.size(), withinPct, missing);
+        System.out.println(" 판정  " + color(pass ? "PASS" : "FAIL", pass));
+        rule('=');
+        publish("qas2", all, pass, String.format(Locale.ROOT, "\"judged\":%d,\"within\":%d,\"withinPct\":%.4f", rs.size(), within, withinPct));
         reportAnswers(all);
-        System.out.println("판정: " + (pass ? "PASS" : "FAIL"));
         return pass;
+    }
+
+    // ---------- 결과 표 그리기 ----------
+    static final int[] COLS = {22, 12, 14, 12, 12};
+
+    /** 한글은 터미널에서 두 칸을 차지하므로 칸 수를 세어 맞춘다. */
+    static int width(String s) {
+        int w = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            w += (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xFF00 && c <= 0xFFEF) ? 2 : 1;
+        }
+        return w;
+    }
+
+    static String pad(String s, int cols, boolean right) {
+        // 색 코드는 칸 수에 넣지 않는다
+        String fill = " ".repeat(Math.max(0, cols - width(s.replaceAll("\u001B\\[[0-9;]*m", ""))));
+        return right ? fill + s : s + fill;
+    }
+
+    static void row(String... cells) {
+        StringBuilder sb = new StringBuilder(" ");
+        for (int i = 0; i < cells.length; i++) sb.append(pad(cells[i], COLS[i], i > 0)).append(i < cells.length - 1 ? "  " : "");
+        System.out.println(sb);
+    }
+
+    static void rule(char c) { System.out.println(String.valueOf(c).repeat(84)); }
+
+    static long max(List<Long> v) { return v.isEmpty() ? -1 : Collections.max(v); }
+
+    static String sec(long ms) {
+        if (ms < 0) return "-";
+        if (ms == Long.MAX_VALUE) return "없음";
+        return String.format(Locale.ROOT, ms < 10_000 ? "%.2f초" : "%.1f초", ms / 1000.0);
+    }
+
+    /** 넘긴 요청 수: 0건이 아니면 붉게. */
+    static String mark(int n) { return n == 0 ? "0건" : color(n + "건", false); }
+
+    /** 터미널에 직접 출력할 때만 색을 쓴다 (파일로 돌리면 색 코드를 넣지 않는다). */
+    static String color(String text, boolean good) {
+        if (System.console() == null || System.getenv("NO_COLOR") != null) return text;
+        return (good ? "\u001B[1;32m" : "\u001B[1;31m") + text + "\u001B[0m";
     }
 
     void printTtft(String label, List<Result> rs) {
@@ -547,7 +619,12 @@ public class LoadTest {
 
     void writeCsv(List<Result> rs) throws IOException {
         if (csv == null) return;
-        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(Path.of(csv), StandardCharsets.UTF_8))) {
+        writeCsv(rs, Path.of(csv));
+        System.out.println("요청별 기록: " + csv);
+    }
+
+    void writeCsv(List<Result> rs, Path path) throws IOException {
+        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(path, StandardCharsets.UTF_8))) {
             w.println("index,kind,inputTokens,sentAtMs,httpStatus,positionMs,initialPosition,firstTokenMs,doneMs,failed,qas1Error,error");
             for (Result r : rs) {
                 String e = r.qas1Error();
@@ -556,7 +633,24 @@ public class LoadTest {
                         e == null ? "" : e, r.error);
             }
         }
-        System.out.println("요청별 기록: " + csv);
+    }
+
+    /**
+     * 판정과 요청별 기록을 결과 폴더에 남긴다 (loadtest-latest.json, loadtest-latest.csv). QAS 화면이 시험이 끝나면 이 파일을 읽어
+     * 터미널과 같은 판정을 보여 준다. 폴더를 못 쓰면 화면만 서버 기준으로 남고 시험 결과에는 영향이 없다.
+     */
+    void publish(String qas, List<Result> rs, boolean pass, String numbers) {
+        if ("none".equals(resultsDir)) return;
+        try {
+            Path dir = Path.of(resultsDir);
+            Files.createDirectories(dir);
+            writeCsv(rs, dir.resolve("loadtest-latest.csv"));
+            String json = String.format(Locale.ROOT, "{\"mode\":\"%s\",\"startedAt\":%d,\"finishedAt\":%d,\"pass\":%b,\"requests\":%d,\"warmupSec\":%d,%s}%n",
+                    qas, startedAtMs, System.currentTimeMillis(), pass, rs.size(), "qas2".equals(qas) ? warmupSec : 0, numbers);
+            Files.writeString(dir.resolve("loadtest-latest.json"), json, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            System.out.println("결과 폴더에 남기지 못함 (" + resultsDir + "): " + e.getMessage());
+        }
     }
 
     // ---- 질문 본문 ----
@@ -701,6 +795,7 @@ public class LoadTest {
                   --timeout-sec S          요청 하나의 최대 대기 (기본 600)
                   --drain-sec S            steady: 측정이 끝난 뒤 진행 중 요청을 기다리는 최대 시간 (기본 60, 넘으면 에러로 셈)
                   --csv PATH               요청별 기록 저장
+                  --results-dir DIR        판정과 요청별 기록을 QAS 화면이 읽도록 남기는 폴더 (기본 results, none이면 안 남김)
                   --check                  질문마다 표식 [Q번호]와 덧셈 문제를 붙여, 답이 다른 요청과 섞이지 않았는지·내용이 맞는지 확인
                   --answers PATH           받은 답변 전체를 JSONL로 저장 (질문 번호, 종류, 첫 토큰 시간, 답변)
                   --show-answers           시연용: 답이 끝날 때마다 한 줄씩(번호, 첫 토큰 시간, 답 앞부분) 바로 출력

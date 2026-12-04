@@ -74,6 +74,10 @@ services:
     mem_limit: ${MEM_SMALL:-256m}
     environment:
       JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+      LOADTEST_RESULTS_DIR: /results
+    # 부하 생성기가 남긴 최근 결과를 QAS 화면이 읽는다 (scripts/loadtest/LoadTest.java --results-dir, 기본 ./results)
+    volumes:
+      - ./results:/results:ro
 
   # mock worker 2대: .env의 COMPOSE_PROFILES=mock-workers일 때만 뜬다 (scripts/cloud/mode.sh mock)
   worker-1:
