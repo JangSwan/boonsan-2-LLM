@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="css/qas.css">
   <script src="js/config.js"></script>
   <script src="js/QasData.js"></script>
+  <script src="js/QasPullView.js"></script>
   <script src="js/QasMonitor.js"></script>
 </head>
 <body>
@@ -22,21 +23,14 @@
       <button type="button" data-mode="qas2">QAS 2 평시</button>
     </div>
     <div class="grow"></div>
-    <span class="live" id="live"><i></i> 부하를 기다리는 중</span>
+    <span class="live" id="live"><i></i> 대기</span>
     <label class="field" id="warmup-field" hidden style="min-height: 36px"><span>워밍업 (초)</span><input id="warmup" type="number" min="0" step="5" style="min-width: 54px; width: 54px"></label>
     <button type="button" class="btn sm" id="stop" hidden>지금 끝내기</button>
     <button type="button" class="btn sm" id="start">새 시험</button>
   </div>
 
-  <!-- 부하를 기다리는 동안: 준비 상태만 보인다 -->
-  <section class="idle" id="idle">
-    <h2>부하를 기다리는 중</h2>
-    <p>부하 생성기를 실행하면 자동으로 시작합니다. 시작 전에 아래 값이 측정 조건과 맞는지 확인하세요.</p>
-    <dl id="checks"></dl>
-  </section>
-
-  <!-- 시험 중 · 시험 후: 왼쪽은 "합격선을 지켰나", 오른쪽은 "요청 하나하나", 아래는 "어디서 시간이 걸렸나" -->
-  <div id="running" hidden>
+  <!-- 왼쪽은 "합격선을 지켰나", 오른쪽은 "요청 하나하나", 아래는 "워커가 대기열에서 가져가는 모습". 부하가 없어도 바로 보인다 -->
+  <div id="running">
     <div class="lv-main">
       <div class="lv-left">
         <div class="verdict" id="verdict"></div>
@@ -55,8 +49,7 @@
         <div id="scatter"></div>
       </section>
     </div>
-    <div class="flow-h"><b>어디서 시간이 걸렸나</b><span>요청이 지나가는 길 · 숫자는 그 구간에서 걸린 시간(P95) · 가장 오래 걸린 구간을 굵게, 합격선을 못 지킬 때는 붉게</span></div>
-    <div class="flow" id="path"></div>
+    <canvas class="pull" id="pull" role="img" aria-label="Queue Broker의 대기열에서 워커가 요청을 가져가는 모습"></canvas>
     <div class="conf" id="settings"></div>
   </div>
 </div>
