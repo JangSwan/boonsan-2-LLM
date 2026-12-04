@@ -153,7 +153,7 @@ class QasAnalysis {
         ${item('유형별 인출', st.typedPull == null ? null : st.typedPull ? '켬' : '끔')}</div>`;
     this.$('summary').onclick = (e) => {
       const tr = e.target.closest('tr[data-crit]');
-      if (tr) { this.f.crit = this.f.crit === tr.dataset.crit ? null : tr.dataset.crit; this.rows = 30; this.render(); }
+      if (tr) { this.f.crit = this.f.crit === tr.dataset.crit ? null : tr.dataset.crit; this.rows = 30; if (this.f.crit) this.$('list').open = true; this.render(); }
     };
   }
 
@@ -304,7 +304,7 @@ class QasAnalysis {
       + el('text', { x: l + 6, y: Y(line) - 6, 'font-size': 11, 'font-weight': 700, fill: 'var(--brick)' }, qas2 ? '합격선 3초' : '합격선 (짧은 질문 30초 · 긴 입력 180초)');
     const box = this.$('scatter');
     box.innerHTML = pts.length ? el('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '요청별 첫 토큰 시간' }, o) : '<div class="empty">조건에 맞는 요청이 없습니다</div>';
-    box.onclick = (e) => { const id = e.target.getAttribute && e.target.getAttribute('data-id'); if (id) { this.picked = id; this.render(); } };
+    box.onclick = (e) => { const id = e.target.getAttribute && e.target.getAttribute('data-id'); if (id) { this.picked = id; this.$('list').open = true; this.render(); } };
   }
 
   /** 요소별 소요 시간: 요청이 지나가는 요소 순서대로, 종류별로 한 줄씩. 아래는 긴 입력 순번 안내와 1초 선. */
@@ -367,6 +367,7 @@ class QasAnalysis {
         <td class="${over ? 'bad' : ''}" style="font-weight:700">${t.failed ? '실패' : s.total == null ? '대기 중' : Q.sec(s.total)}</td>
         <td style="width:40%"><div class="wf">${wf}</div></td><td>${Q.sec(s.s2)}</td><td>${Q.esc(t.workerId || '—')}</td></tr>`;
     }).join('');
+    this.$('list-note').textContent = `${list.length}건 · 눌러서 펼치기 / 접기`;
     this.$('table-note').textContent = `${list.length}건${this.sel || this.f.over || this.f.crit || this.f.kind !== 'all' ? ' (걸러 봄)' : ''} 중 ${Math.min(this.rows, list.length)}건 · 열 이름을 눌러 정렬`;
     this.$('table').innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
       + (list.length > this.rows ? `<div class="more"><button type="button" class="btn" id="more">더 보기 (${list.length - this.rows}건 남음)</button></div>` : '');

@@ -340,3 +340,9 @@ td .wf i { display: block; height: 100%; min-width: 1px; }
 .panel:not(.dark) .detail .wf { background: var(--trk); }
 .panel:not(.dark) .detail dt { color: var(--sub); }
 .panel:not(.dark) .detail code { background: var(--ink); color: var(--lime); }
+.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 12px; padding: 12px 20px; border: 1px solid var(--gb); border-radius: 16px; background: var(--glass); }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: '▸'; font-size: 13px; }
+.fold[open] > summary::before { content: '▾'; }
+.fold > summary b { font-size: 16px; } .fold > summary span { font-size: 12.5px; color: var(--sub); }
+.fold[open] > summary { margin-bottom: 16px; }
