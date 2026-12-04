@@ -1,6 +1,6 @@
 /**
- * QasMonitor (화면, boundary): QAS 1·2 실시간 화면. 부하가 걸리는 동안 요청마다 점이 찍히고, 합격선 대비 숫자와
- * 요청이 지나가는 길(런타임 뷰의 요소와 연결선)의 구간별 시간이 바뀌는 것을 보여 준다.
+ * QasMonitor (화면, boundary): QAS 1·2 실시간 화면. 부하가 걸리는 동안 요청마다 점이 찍히고, 합격선 대비 숫자가 바뀌며,
+ * 아래에는 워커가 Queue Broker의 대기열에서 요청을 가져가는 모습(QasPullView)을 보여 준다. 구간별 시간은 분석 화면에 있다.
  * 판단 규칙은 두지 않는다. Front Gateway의 요청별 구간 기록과 Monitoring 지표를 읽어 그리기만 한다.
  * 시험은 새 요청이 들어오면 자동으로 시작하고, 모든 요청이 끝나면 자동으로 저장한다 (분석 화면에서 다시 연다).
  */
@@ -18,6 +18,7 @@ class QasMonitor {
     this.metrics = null;
     this.swap = null;
     this.tick = 0;
+    this.pull = new QasPullView(this.$('pull'), this.Q);
 
     root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => this.setMode(b.dataset.mode)));
     this.$('start').addEventListener('click', () => this.arm());
@@ -119,17 +120,11 @@ class QasMonitor {
     const sum = Q.summary(traces, this.mode, now, run ? run.startedAt : 0);
     this.renderHeader(run, live, now);
     this.renderSettings(run, sum);
-    // 부하를 기다리는 동안에는 준비 상태만 보이고, 시험이 시작되면 그래프로 바꾼다
-    this.$('idle').hidden = !!run;
-    this.$('running').hidden = !run;
-    if (!run) return;
+    // 부하가 없어도 화면은 그대로 둔다 (지표는 계속 읽으므로 워커 상태가 보인다)
     this.renderVerdict(sum, traces.length);
     this.renderScatter(traces, run, now);
     this.renderQueue(run);
-    // 가장 오래 걸린 구간은 늘 굵게, 합격선을 못 지키고 있을 때만 붉게 표시한다
-    const failing = this.mode === 'qas2' ? sum.judged > 0 && sum.withinPct < Q.slo.qas2.withinPct : sum.overPct > Q.slo.qas1.overPct;
-    this.$('path').classList.toggle('ok', !failing);
-    this.renderPath(traces, sum);
+    this.pull.update(traces, this.metrics, this.mode, now);
   }
 
   renderHeader(run, live, now) {
@@ -137,7 +132,7 @@ class QasMonitor {
     el.classList.toggle('on', live);
     const sec = run ? Math.max(0, Math.round((now - run.startedAt) / 1000)) : 0;
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
-    el.lastChild.textContent = live ? ' 시험 중 ' + mmss : run ? ' 끝 · ' + mmss + (this.saved === false ? ' · 저장 실패' : ' · 저장됨') : ' 부하를 기다리는 중';
+    el.lastChild.textContent = live ? ' 시험 중 ' + mmss : run ? ' 끝 · ' + mmss + (this.saved === false ? ' · 저장 실패' : ' · 저장됨') : ' 대기';
     this.$('stop').hidden = !live;
   }
 
@@ -149,9 +144,6 @@ class QasMonitor {
     this.$('settings').innerHTML = (run ? item('입력', `${sum.n}건 (짧은 질문 ${sum.shortAll} · 긴 입력 ${sum.longAll})`) : '')
       + item('워커', s.workers == null ? null : s.workers + '대') + item('모델 단계', s.stage) + item('동시 실행 상한', s.cap)
       + item('유형별 인출', pull) + (s.engine ? item('엔진', s.engine, mock) : '');
-    const row = (label, value, warn) => `<dt>${label}</dt><dd class="${warn ? 'warn' : ''}">${value == null ? '확인 안 됨' : value}</dd>`;
-    this.$('checks').innerHTML = row('응답하는 워커', s.workers == null ? null : s.workers + '대', !s.workers)
-      + row('모델 단계', s.stage) + row('동시 실행 상한', s.cap) + row('유형별 대기열 인출', pull);
   }
 
   /** 왼쪽: 합격선을 지켰나. 가장 큰 숫자 하나와 기준별 한 줄씩. */
@@ -160,11 +152,11 @@ class QasMonitor {
     const sec = (x, d) => Q.sec(x, d).replace('s', '초');
     const v = (x, f) => (n && x != null ? f(x) : '—');
     const bad = qas2 ? s.withinPct < slo.qas2.withinPct : s.overPct > slo.qas1.overPct;
-    const pending = qas2 && !s.judged;
+    const pending = !n || (qas2 && !s.judged);
     this.$('verdict').innerHTML = qas2
-      ? `<span class="lab">3초 안에 답이 시작된 요청</span><b class="hero ${pending ? '' : bad ? 'bad' : 'good'}">${pending ? '—' : s.withinPct.toFixed(1) + '<i>%</i>'}</b>
+      ? `<span class="lab">3초 안에 답이 시작된 요청</span><b class="hero ${pending ? 'none' : bad ? 'bad' : 'good'}">${pending ? '—' : s.withinPct.toFixed(1) + '<i>%</i>'}</b>
          <span class="sub">기준 ${slo.qas2.withinPct}% 이상 · 판정 ${s.judged}건 (워밍업 ${s.warmupSec}초 제외)</span>`
-      : `<span class="lab">기한을 넘겼거나 실패한 요청</span><b class="hero ${bad ? 'bad' : 'good'}">${s.overPct.toFixed(1)}<i>%</i></b>
+      : `<span class="lab">기한을 넘겼거나 실패한 요청</span><b class="hero ${pending ? 'none' : bad ? 'bad' : 'good'}">${pending ? '—' : s.overPct.toFixed(1) + '<i>%</i>'}</b>
          <span class="sub">${s.over}건 / ${s.judged}건 · 기준 ${slo.qas1.overPct}% 이하</span>`;
     const row = (name, note, value, limit, over) => {
       const state = value === '—' ? '' : over ? 'bad' : 'good';
@@ -237,23 +229,6 @@ class QasMonitor {
     this.$('queue-legend').innerHTML = (typed
       ? '<span class="lg"><i style="background:var(--limed)"></i>짧은 줄</span><span class="lg"><i style="background:var(--orgd)"></i>긴 줄</span>'
       : '<span class="lg"><i style="background:var(--limed)"></i>대기</span>') + '<span class="lg"><i style="background:var(--ink)"></i>실행 중</span>';
-  }
-
-  /** 아래: 어디서 시간이 걸렸나. 런타임 뷰의 요소를 점으로, 연결선을 구간으로 그린다. */
-  renderPath(traces, sum) {
-    const Q = this.Q, m = this.metrics || {}, got = traces.filter((t) => t.relayedAt > 0);
-    const p95 = Q.segKeys.map((k) => Q.pq(got.map((t) => Q.segs(t)[k]), 0.95));
-    const hot = p95.every((v) => v == null) ? -1 : p95.indexOf(Math.max(...p95.map((v) => v || 0)));
-    const edge = (i, label) => `<div class="e${i === hot ? ' hot' : ''}"><span>${label}</span><u></u><b>${Q.sec(p95[i], 1).replace('s', '초')}</b></div>`;
-    const node = (name, note) => `<div class="n"><b>${name}</b><span>${note}</span></div>`;
-    const typed = m['queue.typed-pull'] === 1, q = m['queue.length'] || 0;
-    const waiting = typed ? `대기 ${q} (짧은 ${m['queue.length.short'] || 0} · 긴 ${m['queue.length.long'] || 0})` : `대기 ${q} (한 줄)`;
-    const cap = m['queue.concurrency-cap'], workers = m['workers.responding'];
-    this.$('path').innerHTML = node('이용자', `보냄 ${sum.n}`) + edge(0, '① 접수')
-      + node('Front Gateway', `순번 안내 ${traces.filter((t) => t.ackAt > 0).length}`) + '<div class="e plain"><u></u></div>'
-      + node('Queue Broker', waiting) + edge(1, '② 대기열 대기')
-      + node(`Worker${workers == null ? '' : ' ' + workers + '대'}`, `실행 ${m['queue.active-leases'] || 0} / ${cap == null ? '—' : cap}`)
-      + edge(2, '③ 워커 처리') + edge(3, '④ 전달') + node('이용자', `첫 토큰 ${sum.received}`);
   }
 }
 

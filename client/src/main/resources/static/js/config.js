@@ -12,5 +12,7 @@
     modelManagerUrl: `${base}:8110`,
     monitoringUrl: `${base}:8120`,
     pollIntervalMs: 2000,
+    // 유형별 인출에서 짧은 질문이 기다리는 동안 워커 한 대가 받는 긴 입력 수 (broker llm.broker.typed-pull.long-max-per-worker와 같은 값)
+    longMaxPerWorker: 10,
   }, window.LLM_CONFIG || {});
 })();

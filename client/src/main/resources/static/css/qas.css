@@ -299,3 +299,7 @@ td .wf i { display: block; height: 100%; min-width: 1px; }
 .flow .e b { margin: 0; font-size: 18px; line-height: 1.1; }
 .flow .e.hot b { font-size: 26px; margin: 0; }
 .flow .e.plain u { margin: auto 0; }
+
+/* 실시간 화면 아래: 워커가 대기열에서 가져가는 모습 (QasPullView) */
+.pull { display: block; width: 100%; aspect-ratio: 1138 / 250; margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--ink); }
+.verdict .hero.none { color: var(--sub); font-weight: 500; }
