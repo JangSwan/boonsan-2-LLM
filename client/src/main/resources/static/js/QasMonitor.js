@@ -177,11 +177,13 @@ class QasMonitor {
       : { mode: this.mode, traces: [], startedAt: 0, endedAt: now, warmupSec: 0 };
     const c = Q.criteria(official ? Q.judged(run) : base);
     const pending = !n || (qas2 && !official && !s.judged);
-    // QAS 2 시험 중에 95% 아래로 내려가 있으면 숫자를 깜빡여 알린다 (시험이 끝나면 멈춘다)
-    const alarm = qas2 && !pending && !c.pass && !!run && !run.endedAt;
+    // QAS 2 시험 중: 95%를 한 번 찍은 뒤 그 아래로 내려가 있는 동안 판정 칸에 경보를 켠다 (다시 올라오거나 시험이 끝나면 끈다)
+    if (run && qas2 && !pending && c.pass) run.reached95 = true;
+    const alarm = qas2 && !pending && !c.pass && !!run && !run.endedAt && !!run.reached95;
+    this.$('verdict').classList.toggle('alarm', alarm);
     this.$('verdict').innerHTML = `<span class="src${official ? '' : ' temp'}">${official ? '공식 판정' : '잠정'}</span>
       <span class="lab">${qas2 ? '3초 안에 답이 시작된 요청' : '기한을 넘겼거나 실패한 요청'}</span>
-      <div class="vd"><b class="hero${!pending && c.pct.toFixed(c.pctDigits).length > 3 ? ' wide' : ''} ${pending || (!official && !qas2) ? 'none' : c.pass ? 'good' : 'bad'}${alarm ? ' alarm' : ''}">${pending ? '—' : c.pct.toFixed(c.pctDigits) + '<i>%</i>'}</b>
+      <div class="vd"><b class="hero${!pending && c.pct.toFixed(c.pctDigits).length > 3 ? ' wide' : ''} ${pending || (!official && !qas2) ? 'none' : c.pass ? 'good' : 'bad'}">${pending ? '—' : c.pct.toFixed(c.pctDigits) + '<i>%</i>'}</b>
         ${official ? `<b class="word ${c.pass ? 'good' : 'bad'}">${c.pass ? '합격' : '불합격'}</b>` : ''}</div>
       <span class="sub">${c.total} · ${c.limit}${qas2 ? ` · 워밍업 ${official ? run.official.warmupSec : s.warmupSec}초 제외` : ''}</span>`;
     const rows = c.rows.map((r) => `<div class="r"><i class="dot ${!n ? '' : r.n && !r.sum ? 'bad' : 'good'}"></i>
