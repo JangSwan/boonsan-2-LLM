@@ -19,14 +19,20 @@
     <a href="qas.html">QAS 검증</a>
   </nav>
 </header>
-<!-- 시연 도구: 여러 질문을 동시에 보내 각자 다른 답이 흘러나오는 모습을 보여 준다. EA 화면이 아니며 업무 판단을 하지 않는다. -->
+<!-- 시연 도구: 여러 질문을 동시에 보내 각자 다른 답이 흘러나오는 모습을 보여 준다. EA 화면이 아니며 업무 판단을 하지 않는다.
+     시작 = 서버에 실제로 보낸다(끝난 답은 녹화로 쌓인다). 재생 = 서버에 보내지 않고 녹화를 다시 보여 준다. -->
 <div class="wall-bar">
   <label>타일 <select id="tiles">
     <option>6</option><option>12</option><option>18</option><option selected>24</option>
   </select></label>
   <label><input type="checkbox" id="mix-long"> 긴 입력 20% 섞기</label>
   <button type="button" id="start" class="primary">시작</button>
+  <button type="button" id="replay" title="서버에 보내지 않고 녹화를 다시 보여 준다">재생</button>
   <button type="button" id="stop" hidden>멈춤</button>
+  <span class="wall-stat">녹화 <b id="s-recs">0</b></span>
+  <button type="button" id="rec-save">내려받기</button>
+  <button type="button" id="rec-load">불러오기</button>
+  <input type="file" id="rec-file" accept=".json,application/json" hidden>
   <span class="spacer"></span>
   <span class="wall-stat">진행 <b id="s-running">0</b></span>
   <span class="wall-stat">완료 <b id="s-done">0</b></span>
