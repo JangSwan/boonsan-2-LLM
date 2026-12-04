@@ -72,7 +72,9 @@
           value: `P95 ${sec(Q.pq(tot(of(k)), 0.95), 2)} · 가장 늦은 ${sec(Q.stat(tot(of(k)), 'max'), 2)}` });
         const within = s.judged ? Math.round(s.withinPct / 100 * s.judged) : 0;
         return {
-          rows: [row('ttft', '첫 토큰', null), row('short', '짧은 질문 첫 토큰', 'short'), row('long', '긴 입력 첫 토큰', 'long'),
+          // 짧은 질문 · 긴 입력은 내역, 그 아래 전체 줄이 합격선(95%)과 견주는 줄이다 (sum: 화면에서 선으로 구분하고 붉게 칠하지 않는다)
+          rows: [row('short', '짧은 질문 첫 토큰', 'short'), row('long', '긴 입력 첫 토큰', 'long'),
+            { ...row('ttft', '첫 토큰 (전체)', null), limit: `${Q.slo.qas2.withinPct}%가 3초 안`, sum: true },
             { key: 'failed', name: '실패한 요청', target: s.judged, limit: '없어야 함', value: '', hit: failed, n: count(failed) }],
           pct: s.withinPct, pctDigits: 1, good: within, bad: s.judged - within, goodName: '3초 안', badName: '넘김',
           total: `${within}건 / ${s.judged}건`, limit: `기준 ${Q.slo.qas2.withinPct}% 이상`, pass: s.judged > 0 && s.withinPct >= Q.slo.qas2.withinPct,
