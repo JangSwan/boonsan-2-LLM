@@ -406,3 +406,8 @@ td .wf i { display: block; height: 100%; min-width: 1px; }
 #scatter.big { flex: none; height: auto; min-height: 0; aspect-ratio: 1100 / 420; }
 .jt tr.sum td { border-top: 1.5px solid var(--ink); font-weight: 700; }
 .pills[hidden] { display: none; }
+
+/* QAS 2 실시간: 시험 중 95% 아래면 숫자가 깜빡인다. 움직임을 줄이도록 설정한 사용자에게는 깜빡이지 않는다 */
+@keyframes hero-alarm { 0%, 100% { opacity: 1; text-shadow: 0 0 0 rgba(184, 58, 34, 0); } 50% { opacity: .28; text-shadow: 0 0 26px rgba(184, 58, 34, .55); } }
+.verdict .hero.alarm { animation: hero-alarm .9s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .verdict .hero.alarm { animation: none; } }
