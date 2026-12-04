@@ -53,8 +53,9 @@
   </div>
 
   <div id="content" class="stack" hidden>
-    <!-- 판정 근거: QAS 기준마다 합격선, 측정값, 넘긴 요청 수 -->
+    <!-- 판정: 왼쪽부터 판정, 기준 표, 통과·초과 원 그래프. 부하 생성기 결과가 붙은 기록은 그 판정(공식)을 쓴다 -->
     <section class="panel judge" id="summary"></section>
+    <div class="conf" id="conf"></div>
 
     <!-- 요소별 소요 시간: 요청이 지나가는 런타임 요소마다 얼마가 걸렸나 -->
     <section class="panel">
@@ -62,6 +63,9 @@
       <div id="dist"></div>
     </section>
 
+    <!-- 시간축도 접어 둔다 -->
+    <details class="fold" id="tl">
+    <summary><b>시간축</b></summary>
     <div class="cols">
       <section class="panel wide">
         <header><h2>시간축</h2><small id="timeline-note"></small></header>
@@ -83,6 +87,7 @@
         </section>
       </div>
     </div>
+    </details>
 
     <!-- 요청 목록은 접어 둔다. 판정 근거의 줄이나 점을 누르면 펼쳐진다 -->
     <details class="fold" id="list">

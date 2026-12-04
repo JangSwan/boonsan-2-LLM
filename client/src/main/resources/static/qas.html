@@ -29,16 +29,12 @@
     <button type="button" class="btn sm" id="start">새 시험</button>
   </div>
 
-  <!-- 왼쪽은 "합격선을 지켰나", 오른쪽은 "요청 하나하나", 아래는 "워커가 대기열에서 가져가는 모습". 부하가 없어도 바로 보인다 -->
+  <!-- 왼쪽은 판정(시험 중에는 서버 기준 잠정, 끝나면 부하 생성기의 공식 판정), 오른쪽은 "요청 하나하나", 아래는 "워커가 대기열에서 가져가는 모습" -->
   <div id="running">
     <div class="lv-main">
       <div class="lv-left">
         <div class="verdict" id="verdict"></div>
         <div class="crit" id="crit"></div>
-        <div class="mini">
-          <div class="mini-h"><b>대기 중 · 실행 중</b><span id="queue-legend"></span></div>
-          <div id="queue"></div>
-        </div>
       </div>
       <section class="lv-chart">
         <div class="lv-chart-h"><b id="scatter-title"></b>

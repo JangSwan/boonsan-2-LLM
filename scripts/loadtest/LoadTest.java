@@ -113,6 +113,8 @@ public class LoadTest {
     final int timeoutSec;
     final int drainSec;
     final String csv;
+    /** 결과를 QAS 화면이 읽을 수 있게 남기는 폴더 (client 앱이 이 폴더를 화면에 내준다). "none"이면 남기지 않는다. */
+    final String resultsDir;
     final boolean failOnFail;
     final int charsPerToken;
     final int shortTokensMin;
@@ -131,6 +133,8 @@ public class LoadTest {
     final Map<Result, InputStream[]> active = new java.util.concurrent.ConcurrentHashMap<>();
     final java.util.concurrent.atomic.AtomicBoolean reported = new java.util.concurrent.atomic.AtomicBoolean();
     long startNanos;
+    /** 시험을 시작한 시각 (epoch ms). 화면이 자기 시험의 결과인지 맞춰 보는 데 쓴다. */
+    long startedAtMs;
 
     LoadTest(Map<String, String> a) {
         url = a.getOrDefault("url", "http://localhost:8080").replaceAll("/+$", "");
@@ -143,6 +147,7 @@ public class LoadTest {
         timeoutSec = Integer.parseInt(a.getOrDefault("timeout-sec", "600"));
         drainSec = Integer.parseInt(a.getOrDefault("drain-sec", "60"));
         csv = a.get("csv");
+        resultsDir = a.getOrDefault("results-dir", "results");
         failOnFail = a.containsKey("fail-on-fail");
         charsPerToken = Integer.parseInt(a.getOrDefault("chars-per-token", "4"));
         shortTokensMin = Integer.parseInt(a.getOrDefault("short-tokens-min", "20"));
@@ -200,6 +205,7 @@ public class LoadTest {
         CountDownLatch gate = new CountDownLatch(1);
         CountDownLatch done = new CountDownLatch(requests);
         startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < requests; i++) {
                 Result r = planned.get(i);
@@ -216,6 +222,7 @@ public class LoadTest {
                 });
             }
             startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
             gate.countDown();
             progressUntil(done, requests, Long.MAX_VALUE);  // 요청마다 timeout-sec로 끊기므로 전체도 그 안에 끝난다
         }
@@ -232,6 +239,7 @@ public class LoadTest {
         AtomicInteger seq = new AtomicInteger();
         CountDownLatch done = new CountDownLatch(concurrency);
         startNanos = System.nanoTime();
+        startedAtMs = System.currentTimeMillis();
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int c = 0; c < concurrency; c++) {
                 final int lane = c;
@@ -438,6 +446,7 @@ public class LoadTest {
         reasons.forEach((k, v) -> System.out.printf("  - %s: %d건%n", k, v));
         if (maxOkPos > 0) System.out.printf("30초 안에 첫 토큰을 받은 짧은 질문의 최대 초기 순번: %d%n", maxOkPos);
         if (minMissPos != Integer.MAX_VALUE) System.out.printf("30초를 넘긴 짧은 질문의 최소 초기 순번: %d%n", minMissPos);
+        publish("qas1", rs, pass, String.format(Locale.ROOT, "\"errors\":%d,\"errorPct\":%.4f", errors, rate * 100));
         reportAnswers(rs);
         return pass;
     }
@@ -476,6 +485,7 @@ public class LoadTest {
         System.out.printf(" 3초 안에 답이 시작된 요청  %d건 / %d건 = %.1f%%   (기준 95%% 이상) · 첫 토큰 없음 %d건%n", within, rs.size(), withinPct, missing);
         System.out.println(" 판정  " + color(pass ? "PASS" : "FAIL", pass));
         rule('=');
+        publish("qas2", all, pass, String.format(Locale.ROOT, "\"judged\":%d,\"within\":%d,\"withinPct\":%.4f", rs.size(), within, withinPct));
         reportAnswers(all);
         return pass;
     }
@@ -609,7 +619,12 @@ public class LoadTest {
 
     void writeCsv(List<Result> rs) throws IOException {
         if (csv == null) return;
-        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(Path.of(csv), StandardCharsets.UTF_8))) {
+        writeCsv(rs, Path.of(csv));
+        System.out.println("요청별 기록: " + csv);
+    }
+
+    void writeCsv(List<Result> rs, Path path) throws IOException {
+        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(path, StandardCharsets.UTF_8))) {
             w.println("index,kind,inputTokens,sentAtMs,httpStatus,positionMs,initialPosition,firstTokenMs,doneMs,failed,qas1Error,error");
             for (Result r : rs) {
                 String e = r.qas1Error();
@@ -618,7 +633,24 @@ public class LoadTest {
                         e == null ? "" : e, r.error);
             }
         }
-        System.out.println("요청별 기록: " + csv);
+    }
+
+    /**
+     * 판정과 요청별 기록을 결과 폴더에 남긴다 (loadtest-latest.json, loadtest-latest.csv). QAS 화면이 시험이 끝나면 이 파일을 읽어
+     * 터미널과 같은 판정을 보여 준다. 폴더를 못 쓰면 화면만 서버 기준으로 남고 시험 결과에는 영향이 없다.
+     */
+    void publish(String qas, List<Result> rs, boolean pass, String numbers) {
+        if ("none".equals(resultsDir)) return;
+        try {
+            Path dir = Path.of(resultsDir);
+            Files.createDirectories(dir);
+            writeCsv(rs, dir.resolve("loadtest-latest.csv"));
+            String json = String.format(Locale.ROOT, "{\"mode\":\"%s\",\"startedAt\":%d,\"finishedAt\":%d,\"pass\":%b,\"requests\":%d,\"warmupSec\":%d,%s}%n",
+                    qas, startedAtMs, System.currentTimeMillis(), pass, rs.size(), "qas2".equals(qas) ? warmupSec : 0, numbers);
+            Files.writeString(dir.resolve("loadtest-latest.json"), json, StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException e) {
+            System.out.println("결과 폴더에 남기지 못함 (" + resultsDir + "): " + e.getMessage());
+        }
     }
 
     // ---- 질문 본문 ----
@@ -763,6 +795,7 @@ public class LoadTest {
                   --timeout-sec S          요청 하나의 최대 대기 (기본 600)
                   --drain-sec S            steady: 측정이 끝난 뒤 진행 중 요청을 기다리는 최대 시간 (기본 60, 넘으면 에러로 셈)
                   --csv PATH               요청별 기록 저장
+                  --results-dir DIR        판정과 요청별 기록을 QAS 화면이 읽도록 남기는 폴더 (기본 results, none이면 안 남김)
                   --check                  질문마다 표식 [Q번호]와 덧셈 문제를 붙여, 답이 다른 요청과 섞이지 않았는지·내용이 맞는지 확인
                   --answers PATH           받은 답변 전체를 JSONL로 저장 (질문 번호, 종류, 첫 토큰 시간, 답변)
                   --show-answers           시연용: 답이 끝날 때마다 한 줄씩(번호, 첫 토큰 시간, 답 앞부분) 바로 출력

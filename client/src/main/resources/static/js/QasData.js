@@ -33,6 +33,8 @@
 
     /** 이 요청이 합격선을 넘겼는가. 첫 토큰을 아직 못 받은 요청은 지금까지 기다린 시간으로 본다. */
     over(t, mode, now) {
+      // 부하 생성기 기록(CSV)은 부하 생성기가 요청마다 내린 QAS 1 판정을 그대로 쓴다
+      if (mode !== 'qas2' && t.err != null) return t.err !== '';
       if (t.failed) return true;
       const s = Q.segs(t);
       const waited = s.total != null ? s.total : Math.max(0, (now || t.doneAt || t.updatedAt || t.createdAt) - t.createdAt);
@@ -59,32 +61,39 @@
       const now = run.endedAt, s = Q.summary(run.traces, run.mode, now, run.startedAt, run.warmupSec);
       const sec = (ms, d) => (ms == null ? '—' : (ms / 1000).toFixed(d == null ? 1 : d) + '초');
       const count = (hit) => run.traces.filter(hit).length;
-      const failed = (t) => !!t.failed;
+      const kindIs = (k) => (t) => Q.kind(t) === k, n = (k) => run.traces.filter(kindIs(k)).length;
+      const tot = (list) => list.map((t) => Q.segs(t).total);
       if (run.mode === 'qas2') {
         const warm = s.warmupSec * 1000, judged = (t) => t.createdAt - run.startedAt >= warm;
-        const late = (t) => judged(t) && !t.failed && Q.waited(t, now) > Q.slo.qas2.ttftMs;
+        const late = (k) => (t) => judged(t) && (!k || kindIs(k)(t)) && !t.failed && Q.waited(t, now) > Q.slo.qas2.ttftMs;
+        const failed = (t) => judged(t) && !!t.failed;
+        const of = (k) => run.traces.filter((t) => judged(t) && (!k || kindIs(k)(t)));
+        const row = (key, name, k) => ({ key, name, target: of(k).length, limit: '3초 안', hit: late(k), n: count(late(k)),
+          value: `P95 ${sec(Q.pq(tot(of(k)), 0.95), 2)} · 가장 늦은 ${sec(Q.stat(tot(of(k)), 'max'), 2)}` });
+        const within = s.judged ? Math.round(s.withinPct / 100 * s.judged) : 0;
         return {
-          rows: [
-            { key: 'ttft', name: '첫 토큰', limit: '3초 안', value: `P95 ${sec(s.allP95, 2)}`, hit: late, n: count(late) },
-            { key: 'failed', name: '실패한 요청', limit: '없어야 함', value: '', hit: (t) => judged(t) && failed(t), n: count((t) => judged(t) && failed(t)) },
-          ],
-          total: `3초 안에 답이 시작된 요청 ${s.withinPct.toFixed(1)}% (판정 ${s.judged}건, 워밍업 ${s.warmupSec}초 제외)`,
-          limit: `${Q.slo.qas2.withinPct}% 이상`, pass: s.judged > 0 && s.withinPct >= Q.slo.qas2.withinPct,
+          rows: [row('ttft', '첫 토큰', null), row('short', '짧은 질문 첫 토큰', 'short'), row('long', '긴 입력 첫 토큰', 'long'),
+            { key: 'failed', name: '실패한 요청', target: s.judged, limit: '없어야 함', value: '', hit: failed, n: count(failed) }],
+          pct: s.withinPct, pctDigits: 1, good: within, bad: s.judged - within, goodName: '3초 안', badName: '넘김',
+          total: `${within}건 / ${s.judged}건`, limit: `기준 ${Q.slo.qas2.withinPct}% 이상`, pass: s.judged > 0 && s.withinPct >= Q.slo.qas2.withinPct,
         };
       }
-      const kindIs = (k) => (t) => Q.kind(t) === k;
-      const late = (k) => (t) => kindIs(k)(t) && !t.failed && Q.waited(t, now) > Q.limitOf(t, 'qas1');
-      const ack = (t) => kindIs('long')(t) && Q.segs(t).ack != null && Q.segs(t).ack > Q.slo.qas1.ackMs;
+      // QAS 1: 부하 생성기 기록(CSV)은 요청마다 적힌 판정 이유로, 서버 기록은 over()와 같은 규칙으로 나눈다
+      const csv = run.traces.some((t) => t.err != null);
+      const by = (prefix) => (t) => (t.err || '').startsWith(prefix);
+      const late = (k) => (csv ? by(k + '-ttft') : (t) => kindIs(k)(t) && !t.failed && Q.waited(t, now) > Q.limitOf(t, 'qas1'));
+      const ack = csv ? by('long-position') : (t) => kindIs('long')(t) && Q.segs(t).ack != null && Q.segs(t).ack > Q.slo.qas1.ackMs;
+      const failed = csv ? (t) => !!t.err && !by('short-ttft')(t) && !by('long-ttft')(t) && !by('long-position')(t) : (t) => !!t.failed;
       const acks = run.traces.filter(kindIs('long')).map((t) => Q.segs(t).ack);
       return {
         rows: [
-          { key: 'short', name: '짧은 질문 첫 토큰', limit: '30초 안', value: `가장 늦은 ${sec(s.shortMax)}`, hit: late('short'), n: count(late('short')) },
-          { key: 'long', name: '긴 입력 첫 토큰', limit: '180초 안', value: `가장 늦은 ${sec(s.longMax)}`, hit: late('long'), n: count(late('long')) },
-          { key: 'ack', name: '긴 입력 순번 안내', limit: `${Q.slo.qas1.ackMs / 1000}초 안`, value: `P95 ${sec(Q.pq(acks, 0.95), 2)} · 가장 늦은 ${sec(Q.stat(acks, 'max'), 2)}`, hit: ack, n: count(ack) },
-          { key: 'failed', name: '실패한 요청', limit: '없어야 함', value: '', hit: failed, n: count(failed) },
+          { key: 'short', name: '짧은 질문 첫 토큰', target: n('short'), limit: '30초 안', value: `가장 늦은 ${sec(s.shortMax)}`, hit: late('short'), n: count(late('short')) },
+          { key: 'long', name: '긴 입력 첫 토큰', target: n('long'), limit: '180초 안', value: `가장 늦은 ${sec(s.longMax)}`, hit: late('long'), n: count(late('long')) },
+          { key: 'ack', name: '긴 입력 순번 안내', target: n('long'), limit: `${Q.slo.qas1.ackMs / 1000}초 안`, value: `P95 ${sec(Q.pq(acks, 0.95), 2)} · 가장 늦은 ${sec(Q.stat(acks, 'max'), 2)}`, hit: ack, n: count(ack) },
+          { key: 'failed', name: '실패한 요청', target: s.judged, limit: '없어야 함', value: '', hit: failed, n: count(failed) },
         ],
-        total: `기한을 넘겼거나 실패한 요청 ${s.over}건 / ${s.judged}건 = ${s.overPct.toFixed(2)}%`,
-        limit: `${Q.slo.qas1.overPct}% 이하`, pass: s.judged > 0 && s.overPct <= Q.slo.qas1.overPct,
+        pct: s.overPct, pctDigits: 1, good: s.judged - s.over, bad: s.over, goodName: '통과', badName: '초과',
+        total: `${s.over}건 / ${s.judged}건`, limit: `기준 ${Q.slo.qas1.overPct}% 이하`, pass: s.judged > 0 && s.overPct <= Q.slo.qas1.overPct,
       };
     },
 
@@ -151,6 +160,23 @@
       return m;
     },
     swapStatus() { return Q.getJson(`${cfg.modelManagerUrl}/api/model-manager/swaps/status`); },
+    /**
+     * 부하 생성기가 남긴 최근 결과 (client 앱이 화면 파일과 함께 내준다: loadtest-latest.json, loadtest-latest.csv).
+     * 공식 판정은 이 기록이다. 없으면 null (화면은 서버에서 잰 값만 보여 준다).
+     */
+    async loadtestResult() {
+      try {
+        const head = await fetch('loadtest-latest.json', { cache: 'no-store' });
+        if (!head.ok) return null;
+        const summary = await head.json();
+        const body = await fetch('loadtest-latest.csv', { cache: 'no-store' });
+        if (!body.ok) return null;
+        const run = Q.parseFile('loadtest-latest.csv', await body.text());
+        run.mode = summary.mode === 'qas2' ? 'qas2' : 'qas1';
+        run.warmupSec = summary.warmupSec || 0;
+        return { summary, traces: run.traces, startedAt: run.startedAt, endedAt: run.endedAt, warmupSec: run.warmupSec };
+      } catch (_) { return null; }
+    },
 
     /** 지표에서 시험 때 적용된 설정을 뽑는다. */
     settingsOf(m, swap, traces) {
@@ -233,7 +259,8 @@
           ackAt: pos >= 0 ? sent + pos : 0, initialPosition: Math.max(0, num(c, 'initialPosition')),
           enqueuedAt: 0, pulledAt: 0, firstTokenAt: 0, relayedAt: ft >= 0 ? sent + ft : 0,
           doneAt: done >= 0 ? sent + done : 0, workerId: null, engine: null,
-          failed: col('failed') >= 0 && c[col('failed')] === 'true', updatedAt: 0,
+          failed: (col('failed') >= 0 && c[col('failed')] === 'true') || (col('httpStatus') >= 0 && c[col('httpStatus')] !== '200'),
+          err: col('qas1Error') >= 0 ? c[col('qas1Error')] : null, updatedAt: 0,
         };
       });
       const starts = traces.map((t) => t.createdAt);
@@ -245,7 +272,13 @@
       };
       return run;
     },
+    /** 판정에 쓰는 기록: 부하 생성기 결과가 붙어 있으면 그것(공식), 없으면 서버에서 잰 기록(잠정). */
+    judged(run) {
+      const o = run.official;
+      return o ? { v: 1, mode: run.mode, traces: o.traces, startedAt: o.startedAt, endedAt: o.endedAt, warmupSec: o.warmupSec, source: 'loadtest-csv' } : run;
+    },
     headline(run) {
+      run = Q.judged(run);
       const s = Q.summary(run.traces, run.mode, run.endedAt, run.startedAt, run.warmupSec);
       return run.mode === 'qas2' ? `3초 이내 ${s.withinPct.toFixed(1)}%` : `초과 ${s.overPct.toFixed(1)}%`;
     },

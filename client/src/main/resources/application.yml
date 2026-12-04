@@ -6,6 +6,8 @@ spring:
     name: client
   web:
     resources:
+      # 화면 파일과 함께, 부하 생성기가 남긴 최근 결과(loadtest-latest.json·csv)를 내준다 (QAS 화면이 공식 판정을 읽는다)
+      static-locations: classpath:/static/,file:${llm.client.loadtest-results-dir}/
       cache:
         cachecontrol:
           # 화면 파일을 고쳐 다시 배포했을 때 브라우저가 옛 파일을 쓰지 않게, 매번 서버에 바뀌었는지 묻게 한다
@@ -16,3 +18,8 @@ management:
     web:
       exposure:
         include: health
+
+llm:
+  client:
+    # 부하 생성기의 --results-dir와 같은 폴더. 없으면 화면은 서버 기준 값만 보여 준다
+    loadtest-results-dir: ${LOADTEST_RESULTS_DIR:results}
